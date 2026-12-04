@@ -10835,6 +10835,11 @@ OtherPresetsConfigDef::OtherPresetsConfigDef()
     def->label = L("Printer preset name");
     def->tooltip = L("Name of the printer preset used for slicing.");
 
+    // PING(2026-12-04，回報中心 #354)：見 PrintApply.cpp ping_printer_name
+    def = this->add("printer_name", coString);
+    def->label = L("Printer name");
+    def->tooltip = L("Printer model for built-in printers, or the preset name for a printer you saved under your own name.");
+
     def = this->add("physical_printer_preset", coString);
     def->label = L("Physical printer name");
     def->tooltip = L("Name of the physical printer used for slicing.");

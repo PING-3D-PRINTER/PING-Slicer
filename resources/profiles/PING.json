@@ -1,6 +1,6 @@
 {
     "name": "PING",
-    "version": "01.00.01.60",
+    "version": "01.00.01.61",
     "force_update": "0",
     "description": "PING 3D Printer (LINKIN FACTORY) delta printers",
     "machine_model_list": [
@@ -2301,6 +2301,14 @@
         {
             "name": "0.2mm 樹狀 @DUAL 800 (0.4)",
             "sub_path": "process/0.2mm 樹狀 @DUAL 800 (0.4).json"
+        },
+        {
+            "name": "0.2mm 高速 @FD300 同進 (0.4)",
+            "sub_path": "process/0.2mm 高速 @FD300 同進 (0.4).json"
+        },
+        {
+            "name": "0.2mm 高速 @FD300 Pro 同進 (0.4)",
+            "sub_path": "process/0.2mm 高速 @FD300 Pro 同進 (0.4).json"
         }
     ],
     "filament_list": [

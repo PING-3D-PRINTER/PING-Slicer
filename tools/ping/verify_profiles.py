@@ -1495,7 +1495,7 @@ for _hn, (_lh, _flh, _nz) in HF_PROCS.items():
                      ("top_surface_acceleration", "800"),
                      ("outer_wall_acceleration", "1500"), ("inner_wall_acceleration", "1500"),
                      ("top_shell_thickness", "1.2"), ("bottom_shell_thickness", "1.2"),
-                     ("sparse_infill_pattern", "alignedrectilinear"), ("seam_position", "back"),  # 1119 #269 追裁：原 0730 gyroid
+                     ("sparse_infill_pattern", "rectilinear"), ("seam_position", "back"),  # 1204 #360 改裁直線（1119 #269：直線排列；原 0730 gyroid）
                      ("support_threshold_angle", "35"), ("instantiation", "true"),
                      ("compatible_printers", ["FF800 同進 %s nozzle" % _nz])):
         # 🆕 1116：加速度的規則值先過機型上限（FF800 同進上限 1500 ⇒ travel／sparse 的規則值 2000 葉檔寫 1500；
@@ -3205,7 +3205,9 @@ print(f"筏層首層三值（200%／50%／25）：{_rb_seen - _rb_bad}／{_rb_se
 #    ＋HF_PROC_OVERRIDES）。回歸型：每支系統製程都要是預期值；三族例外各自鎖值，任一族掃到 0 支＝判定失效。
 #    高流量 3 支同日追裁也改直線排列（另計數，掃到 0 支＝判定失效）。例外：「高速」＝grid（1008 兔子試印值）／照片磚＝不查。
 #    綠燈＝預設值對，**不等於**直線排列真的比較不塌（那要實印）。
-_SIP = {"alignedrectilinear": 0, "grid": 0, "skip": 0, "hf": 0}
+# 🔴 2026-12-04 Eric 改裁「全庫改成直線 rectilinear」（回報中心 #360；牌 c-1204-QA-01）＝推翻 1119 的直線排列；範圍與例外不變。
+_SIP_STD = "rectilinear"   # 與 embed_params.py SPARSE_INFILL_PATTERN_STD 同名同值各一份
+_SIP = {_SIP_STD: 0, "grid": 0, "skip": 0, "hf": 0}
 _sip_bad = 0
 for _n, (_k, _d) in presets.items():
     if _k != "process" or _n.startswith("fdm_") or _d.get("instantiation") != "true":
@@ -3213,22 +3215,97 @@ for _n, (_k, _d) in presets.items():
     if "照片磚" in _n:
         _SIP["skip"] += 1
         continue
-    _want = "grid" if " 高速 @" in _n else "alignedrectilinear"
+    _want = "grid" if " 高速 @" in _n else _SIP_STD
     if "高流量" in _n and _d.get("sparse_infill_pattern") == _want:
         _SIP["hf"] += 1
     _got = _d.get("sparse_infill_pattern")
     if _got != _want:
         _sip_bad += 1
         if _sip_bad <= 8:
-            err(f"[稀疏填充直線排列 1119] {_n}: {_got!r}，應為 {_want!r}")
+            err(f"[稀疏填充圖案 1204] {_n}: {_got!r}，應為 {_want!r}")
     else:
         _SIP[_want] += 1
 if _sip_bad > 8:
-    err(f"[稀疏填充直線排列 1119] 另有 {_sip_bad - 8} 支未列出")
-if _SIP["alignedrectilinear"] == 0 or _SIP["hf"] == 0 or _SIP["grid"] == 0:
-    err(f"[稀疏填充直線排列 1119] 有一族掃到 0 支 ⇒ 判定失效：{_SIP!r}")
-print(f"稀疏填充圖案：直線排列 {_SIP['alignedrectilinear']}（含高流量 {_SIP['hf']}）"
+    err(f"[稀疏填充圖案 1204] 另有 {_sip_bad - 8} 支未列出")
+if _SIP[_SIP_STD] == 0 or _SIP["hf"] == 0 or _SIP["grid"] == 0:
+    err(f"[稀疏填充圖案 1204] 有一族掃到 0 支 ⇒ 判定失效：{_SIP!r}")
+print(f"稀疏填充圖案：直線 {_SIP[_SIP_STD]}（含高流量 {_SIP['hf']}）"
       f"／高速 grid {_SIP['grid']}／照片磚不查 {_SIP['skip']}；不合 {_sip_bad}")
+
+# 🆕 同進高速製程（回報中心 #327；Eric 2026-12-04；牌 c-1204-QA-01；與 embed_params.py TJ_FAST_OVERRIDES 同名同值各一份）。
+#    回歸型：兩支都要在、值逐鍵相等、只相容自己那一台。加速度另依機型上限放行（FD300 鈑金框 3000 由 4c-5 夾）。
+_TJ_FAST_MODELS = ("FD300 同進", "FD300 Pro 同進")
+_TJ_FAST_VALUES = {
+    "wall_loops": "2", "outer_wall_speed": "80", "inner_wall_speed": "200",
+    "small_perimeter_speed": "50%", "small_perimeter_threshold": "0",
+    "sparse_infill_speed": "250", "internal_solid_infill_speed": "200", "top_surface_speed": "100",
+    "gap_infill_speed": "250", "support_speed": "120", "support_interface_speed": "80", "travel_speed": "350",
+    "outer_wall_acceleration": "1500", "top_surface_acceleration": "1500", "sparse_infill_pattern": "grid",
+}
+_TJ_FAST_ACC = {"default_acceleration": 3000, "inner_wall_acceleration": 3000,
+                "sparse_infill_acceleration": 5000, "travel_acceleration": 5000}
+_tjf_seen = 0
+for _model in _TJ_FAST_MODELS:
+    _n = "0.2mm 高速 @%s (0.4)" % _model
+    if _n not in presets:
+        err(f"[同進高速 1204] 缺製程 {_n}")
+        continue
+    _tjf_seen += 1
+    _d = presets[_n][1]
+    for _k, _v in _TJ_FAST_VALUES.items():
+        if _d.get(_k) != _v:
+            err(f"[同進高速 1204] {_n}: {_k}={_d.get(_k)!r}，應為 {_v!r}")
+    _mach = "%s 0.4 nozzle" % _model
+    if _d.get("compatible_printers") != [_mach]:
+        err(f"[同進高速 1204] {_n}: compatible_printers={_d.get('compatible_printers')!r}，應只有 {_mach!r}")
+    _cap = None
+    if _mach in presets:
+        _mm = presets[_mach][1].get("machine_max_acceleration_extruding")
+        if isinstance(_mm, list) and _mm:
+            _cap = float(_mm[0])
+    if _cap is None:
+        err(f"[同進高速 1204] {_mach}: 讀不到 machine_max_acceleration_extruding ⇒ 加速度判定失效")
+        continue
+    for _k, _v in _TJ_FAST_ACC.items():
+        _exp = "%g" % min(_v, _cap)
+        if _d.get(_k) != _exp:
+            err(f"[同進高速 1204] {_n}: {_k}={_d.get(_k)!r}，應為 {_exp!r}（設計 {_v}、機型上限 {_cap:g}）")
+print(f"同進高速製程（#327）：{_tjf_seen}／{len(_TJ_FAST_MODELS)} 支在庫")
+
+# 🆕 檔名佔位符 {printer_name}（回報中心 #354；Eric 2026-12-04「乙」；牌 c-1204-QA-01）。
+#    ① 全庫系統製程的 filename_format 都要用 {printer_name}、不得殘留 {printer_model}。
+#    ② 內建機器名稱必須是「<printer_model> <口徑> nozzle」——PrintApply.cpp ping_printer_name 靠這個格式判定「內建機器 ⇒ 給機型」；
+#       哪天有內建機器不照這個格式命名，它的檔名會變成整個設定檔名稱 ⇒ 這裡擋下來。
+import re as _re_pn
+_pn_proc = _pn_bad = 0
+for _n, (_k, _d) in presets.items():
+    if _k != "process" or _d.get("instantiation") != "true" or "filename_format" not in _d:
+        continue
+    _pn_proc += 1
+    _ff = _d["filename_format"]
+    if "{printer_model}" in _ff or "{printer_name}(" not in _ff:
+        _pn_bad += 1
+        if _pn_bad <= 5:
+            err(f"[檔名 printer_name 1204] {_n}: filename_format={_ff!r}")
+if _pn_proc == 0:
+    err("[檔名 printer_name 1204] 沒有掃到任何帶 filename_format 的製程 ⇒ 判定失效")
+def _pn_get(_name, _key, _depth=0):
+    _dd = presets.get(_name, (None, {}))[1]
+    if _key in _dd: return _dd[_key]
+    if _dd.get("inherits") and _depth < 8: return _pn_get(_dd["inherits"], _key, _depth + 1)
+    return None
+_pn_mach = _pn_mbad = 0
+for _n, (_k, _d) in presets.items():
+    if _k != "machine" or _d.get("instantiation") != "true":
+        continue
+    _pn_mach += 1
+    _pm = _pn_get(_n, "printer_model")
+    if not _pm or not _re_pn.fullmatch(_re_pn.escape(_pm) + r" [0-9.]+ nozzle", _n):
+        _pn_mbad += 1
+        err(f"[檔名 printer_name 1204] 內建機器名稱不是「機型 口徑 nozzle」：{_n!r}（printer_model={_pm!r}）")
+if _pn_mach == 0:
+    err("[檔名 printer_name 1204] 沒有掃到任何內建機器 ⇒ 判定失效")
+print(f"檔名 {{printer_name}}：製程 {_pn_proc - _pn_bad}／{_pn_proc} 支合格；內建機器名稱格式 {_pn_mach - _pn_mbad}／{_pn_mach} 台合格")
 if errors:
     print(f"\n[FAIL] {len(errors)} 個問題：")
     for e in errors:

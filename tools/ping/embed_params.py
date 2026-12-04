@@ -1014,7 +1014,12 @@ def tier_of(base):
 # 檔名主體（模式前綴之後的部分）——**唯一真實來源**。
 # ⚠ 抽成常數的理由：2026-07-26 已連續兩次踩到「規則改了但某個角落沒跟上」
 #（照片磚範本、Classic emit）。凡要改檔名格式，只改這一行。
-FILENAME_BASE = "{printer_model}({nozzle_diameter[0]})_{input_filename_base}_{print_time_half_h}_{total_weight_g}.gcode"
+# 🆕 2026-12-04 Eric 裁「#354 乙」（回報中心 #354，盧宥任；牌 c-1204-QA-01）：{printer_model} → {printer_name}。
+#    {printer_name}＝內建機器給機型（跟原本一樣是 FD300）、客戶另存的機器給他取的名字（PrintApply.cpp ping_printer_name）。
+#    ⚠ 新佔位符需同車 binary（profile 與 binary 必須同車出貨，同 0723 的 print_time_half_h）。
+FILENAME_BASE = "{printer_name}({nozzle_diameter[0]})_{input_filename_base}_{print_time_half_h}_{total_weight_g}.gcode"
+# 稀疏填充圖案全庫預設（normalize_unified_values ⑧ 用；verify 有同名同值一份 _SIP_STD）
+SPARSE_INFILL_PATTERN_STD = "rectilinear"
 
 def filename_tpl(mode_key):
     """輸出檔名模板：**模式_列印設備(口徑)_檔名_時間_重量**（2026-07-23 Eric 改版，取代 0610 版）。
@@ -1125,7 +1130,11 @@ def normalize_unified_values(proc, ff=False):
     #    「高流量」製程組 3 支也跟（Eric 同日追裁「名稱有「高流量」的設定-高流量仍然是螺旋體嗎？請幫我也改成直線排列」；
     #    0730 家規的 gyroid 只是當時「其餘維持 PING 現值」順手留下，非特調）——雙生從本函式正規化後的 FF800 同進複製＝自然跟進。
     #    例外（後段蓋掉、或根本不走本函式）：①「0.2mm 高速」7 支＝4a-10 後段蓋 grid ②照片磚不走本函式（填充 0%，圖案無作用）。
-    proc["sparse_infill_pattern"] = "alignedrectilinear"
+    # 🔴 2026-12-04 Eric 改裁「丙：全庫改成直線」（回報中心 #360，張益瑋；牌 c-1204-QA-01）＝推翻上面 1119 的直線排列。
+    #    直線 rectilinear＝每層轉 90°、上下層交叉；範圍比照 1119（全庫含高流量 3 支、Classic 跟進；
+    #    「0.2mm 高速」維持 grid、照片磚不走本函式）。同一顆件兩種圖案的時間與用料相同（#360 截圖 14h14m／14h15m）。
+    #    ⚠ 1119 改直線排列的理由是「頂面第一層較不塌」——改回交叉後這點要工程端實印確認。
+    proc["sparse_infill_pattern"] = SPARSE_INFILL_PATTERN_STD
     return proc
 
 # ★ 支撐介面值（Eric 2026-08-04 裁，V2.1「密度表示」→Orca「間距表示」換算；蓋 0714「間距一律 0.1」）：
@@ -1783,6 +1792,39 @@ def abscf_fast_overrides():
         "top_surface_acceleration":    "3000",
         "sparse_infill_pattern":       "grid",
     }
+
+# ★ 同進高速製程「0.2mm 高速」（回報中心 #327，張益瑋；Eric 2026-12-04 裁「乙：直接入庫」＋四題照建議；牌 c-1204-QA-01）
+#   來源＝11-20 交給同事的「FD 高速測試參數」（ORCA 文件 repo `交付_FD高速參數_20261120/`），張益瑋在 FD300 Pro 同進 0.4
+#   調過後回報的值：牆 2 圈＋速度如下。截圖沒顯示的鍵（加速度、空駛、填充 grid）沿用 11-20 設計值。
+#   範圍（Q1）＝一般流量噴頭同進兩台：FD300 同進、FD300 Pro 同進，0.4／0.2mm。FD450／600／800 Pro 同進是高流量噴頭（上限 40）
+#   沒有值、易拆不做。名字（Q2）＝與單料頭那 7 支同名「0.2mm 高速」（製程綁機型，同進機只看得到自己這支）。
+#   流量：稀疏填充 250 mm/s＝17.9 mm³/s、內部實心實跑被線材 `PING PLA - 雙料一般流量噴頭(同進)` 上限 18 夾住（上限是暫定值）。
+#   🔴 沒有實印紀錄——先進廠內測試版，工程端印過才進出貨版。FD300 鈑金框的加速度由 4c-5 夾到機型上限 3000。
+#   verify 有同名同值一份（_TJ_FAST_VALUES）。
+TJ_FAST_MODELS = ("FD300 同進", "FD300 Pro 同進")
+TJ_FAST_NZ = "0.4"
+TJ_FAST_LH = "0.2"
+TJ_FAST_OVERRIDES = {
+    "wall_loops":                  "2",
+    "outer_wall_speed":            "80",
+    "inner_wall_speed":            "200",
+    "small_perimeter_speed":       "50%",
+    "small_perimeter_threshold":   "0",
+    "sparse_infill_speed":         "250",
+    "internal_solid_infill_speed": "200",
+    "top_surface_speed":           "100",
+    "gap_infill_speed":            "250",
+    "support_speed":               "120",
+    "support_interface_speed":     "80",
+    "travel_speed":                "350",
+    "default_acceleration":        "3000",
+    "outer_wall_acceleration":     "1500",
+    "inner_wall_acceleration":     "3000",
+    "sparse_infill_acceleration":  "5000",
+    "top_surface_acceleration":    "1500",
+    "travel_acceleration":         "5000",
+    "sparse_infill_pattern":       "grid",
+}
 
 # ★ 易拆樹狀製程（Eric 2026-09-19 兩輪 grill 裁；牌 c-0919-ETR-01）
 #   Q1 乙：易拆（PLA+SUP）全部雙料本體機 × 全口徑＝21 支（FD300／FD300 Pro／FD300 關門 × 0.25/0.4/0.6、
@@ -4263,8 +4305,30 @@ def main(src_base):
         proc_list.append({"name": t04["name"], "sub_path": "process/%s.json" % t04["name"]})
     print("  0.4 口徑樹狀製程：%d 支（主段 PINGP%03d 止）" % (len(tree04_twins), gp - 1))
 
+    # 4c-4c. ★ 同進高速製程派生＋emit（回報中心 #327；Eric 2026-12-04；牌 c-1204-QA-01；規則見 TJ_FAST_OVERRIDES 註解）。
+    #        落點同 4c-4b：post-pass 都跑完之後、從本輪已收斂的標準那支複製；id 接在 4c-4b 之後發＝既有 setting_id 零位移；
+    #        排在 4c-5 加速度夾值之前（FD300 鈑金框要被夾到 3000）。
+    tj_fast_twins = []
+    for _model in TJ_FAST_MODELS:
+        _src_name = "%smm @%s (%s)" % (TJ_FAST_LH, _model, TJ_FAST_NZ)
+        _src_path = os.path.join(PINGDIR, "process", "%s.json" % _src_name)
+        if not os.path.isfile(_src_path):
+            raise SystemExit("[停手] 同進高速：找不到來源製程 %s" % _src_name)
+        _src = json.load(io.open(_src_path, encoding="utf-8"))
+        tjf = dict(_src); tjf.update(TJ_FAST_OVERRIDES)
+        tjf["name"] = "%smm %s @%s (%s)" % (TJ_FAST_LH, ABSCF_FAST_TAG, _model, TJ_FAST_NZ)
+        tjf.pop("renamed_from", None)      # 新品無舊名
+        tj_fast_twins.append(tjf)
+    for tjf in tj_fast_twins:
+        if _ext_proc(tjf["name"]): tjf["setting_id"] = _ext_take_p()
+        elif _nz_proc(tjf["name"]): tjf["setting_id"] = _nz_take_p(tjf["name"])
+        else: tjf["setting_id"] = "PINGP%03d" % gp; gp += 1
+        jdump(os.path.join(PINGDIR, "process", "%s.json" % tjf["name"]), tjf)
+        proc_list.append({"name": tjf["name"], "sub_path": "process/%s.json" % tjf["name"]})
+    print("  同進高速製程：%d 支（主段 PINGP%03d 止）" % (len(tj_fast_twins), gp - 1))
+
     # 4c-5. ★ 製程加速度夾到相容機型上限（2026-11-16，回報中心 #247，牌 c-1116-QA-01；規則見 ACCEL_CAP_KEYS 註解）。
-    #        🔴 落點刻意在所有製程都寫完之後（4c-4b 是最後一個新增製程族）、且在 4b-4 機器動力學之後：
+    #        🔴 落點刻意在所有製程都寫完之後（4c-4c 是最後一個新增製程族；原 4c-4b）、且在 4b-4 機器動力學之後：
     #        這一步讀的是「本輪已收斂」的製程葉檔與機器葉檔。⚠ 之後再新增製程族，請排在本段之前。
     _acc_files, _acc_keys = clamp_process_accel_to_machine(proc_list)
     print("  製程加速度夾到機型上限：改 %d 支／%d 鍵" % (_acc_files, _acc_keys))
