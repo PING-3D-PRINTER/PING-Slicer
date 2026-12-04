@@ -264,6 +264,29 @@ static t_config_option_keys print_config_diffs(
     return print_diff;
 }
 
+// PING(2026-12-04 Eric，回報中心 #354)：檔名佔位符 {printer_name}——
+//   內建機器（名稱固定是「<機型> <口徑> nozzle」）給機型，與原本的 {printer_model} 相同；
+//   客戶另存的機器給他取的名字（＝printer_settings_id）。全庫內建檔名格式用它取代 {printer_model}
+//  （tools/ping/embed_params.py FILENAME_BASE）；內建機器名稱格式由 verify_profiles.py 鎖住。
+static ConfigOptionString* ping_printer_name(const DynamicPrintConfig &cfg)
+{
+    const auto *id_opt    = cfg.option<ConfigOptionString>("printer_settings_id");
+    const auto *model_opt = cfg.option<ConfigOptionString>("printer_model");
+    const std::string id    = id_opt ? id_opt->value : std::string();
+    const std::string model = model_opt ? model_opt->value : std::string();
+    if (id.empty())
+        return new ConfigOptionString(model);
+    static const std::string suffix = " nozzle";
+    if (!model.empty() && id.size() > model.size() + 1 + suffix.size() &&
+        id.compare(0, model.size(), model) == 0 && id[model.size()] == ' ' &&
+        id.compare(id.size() - suffix.size(), suffix.size(), suffix) == 0) {
+        const std::string mid = id.substr(model.size() + 1, id.size() - model.size() - 1 - suffix.size());
+        if (!mid.empty() && mid.find_first_not_of("0123456789.") == std::string::npos)
+            return new ConfigOptionString(model);
+    }
+    return new ConfigOptionString(id);
+}
+
 // Prepare for storing of the full print config into new_full_config to be exported into the G-code and to be used by the PlaceholderParser.
 //BBS: add plate index
 static t_config_option_keys full_print_config_diffs(const DynamicPrintConfig &current_full_config, const DynamicPrintConfig &new_full_config, int plate_index)
@@ -1245,6 +1268,7 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
 		m_placeholder_parser.set("print_preset",              new_full_config.option("print_settings_id")->clone());
 		m_placeholder_parser.set("filament_preset",           new_full_config.option("filament_settings_id")->clone());
 		m_placeholder_parser.set("printer_preset",            new_full_config.option("printer_settings_id")->clone());
+		m_placeholder_parser.set("printer_name",              ping_printer_name(new_full_config));   // PING #354
 		// We want the filament overrides to be applied over their respective extruder parameters by the PlaceholderParser.
 		// see "Placeholders do not respect filament overrides." GH issue #3649
 		m_placeholder_parser.apply_config(filament_overrides);
@@ -1621,6 +1645,7 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
             m_placeholder_parser.set("print_preset",              new_full_config.option("print_settings_id")->clone());
             m_placeholder_parser.set("filament_preset",           new_full_config.option("filament_settings_id")->clone());
             m_placeholder_parser.set("printer_preset",            new_full_config.option("printer_settings_id")->clone());
+            m_placeholder_parser.set("printer_name",              ping_printer_name(new_full_config));   // PING #354
 
             //m_placeholder_parser.apply_config(filament_overrides);
         }
