@@ -972,6 +972,62 @@ def apply_fd300_prime_arc(model, mac):
         block = _fd300_arc_block([(144, None), (142, None)], z, e)
     mac["machine_start_gcode"] = head + "\n" + block
 
+# ★ 高流量同進預擠線 2 條→4 條（Eric 2026-12-06「照建議加到 4 條」，牌 c-1206-PRM-01）。
+#   起因＝同進開印時每一路進料只沖掉 30 mm（0.4 口徑），是同一顆噴頭分開模式（每路 60～100 mm）的一半以下，
+#   加熱本體裡燒久變質的料會帶進主體。⇒ 條數加倍、每條 E 不變、線距照舊 2 mm
+#   （幾何＝分開模式既有四條：Y0／+2／+4／+6、X 來回），每路進料 30→60 mm。
+#   範圍＝高流量噴頭的同進機（全名精確比對 printer_model）：FD450／600／800 Pro 同進＋同進照片磚、
+#   FF600／FF800 同進＋同進照片磚。FD300／FD300 Pro 同進（一般流量；FD300 走弧線）、Classic DUAL 同進、
+#   單料頭、分開模式都不在內——要擴先問 Eric。
+#   ⚠ 這條取代 2026-10-24「雙料同進機走同進兩條」對這幾台高流量機的適用（四料同進四條與那次裁示一致）。
+#   來源檔與範本仍是 2 條；這裡在 post-pass（main 4b-9）展開，形狀不符就停手、不猜。
+SYNC_PRIME4_MODELS = tuple(
+    ["FD%s Pro 同進%s" % (d, s) for d in ("450", "600", "800") for s in ("", "照片磚")]
+    + ["FF%s 同進%s" % (d, s) for d in ("600", "800") for s in ("", "照片磚")])
+SYNC_PRIME4_LINES = 4
+_SYNC_PRIME2_RE = re.compile(
+    r"(?P<feed>^M605[02] [^\n]+\n)"
+    r"G0 F5000 X(?P<xa>-?\d+) Y(?P<y0>-?\d+) Z(?P<z>[\d.]+)\n"
+    r"G92 E0\n"
+    r"G1 F800 X(?P<xb>-?\d+) Y(?P=y0) E(?P<e>\d+)\n"
+    r"G92 E0\n"
+    r"G0 F800 X(?P=xb) Y(?P<y1>-?\d+) Z(?P=z)\n"
+    r"G92 E0\n"
+    r"G1 F800 X(?P=xa) Y(?P=y1) E(?P=e)\n"
+    r"G1 Z1 E(?P<eend>\d+)\n"
+    r"G92 E0(?P<tail>\s*)\Z", re.M)
+def sync_prime4_block(xa, xb, y0, z, e, n=SYNC_PRIME4_LINES):
+    """同進預擠段（進料行之後）：n 條來回、Y 每條 +2、末條抬 Z1 並回抽 1 mm。"""
+    out = []
+    for i in range(n):
+        x_from, x_to = (xa, xb) if i % 2 == 0 else (xb, xa)
+        y = y0 + 2 * i
+        out += ["G0 F%d X%d Y%d Z%s" % (PRIME_APPROACH_F if i == 0 else PRIME_TRAVEL_F, x_from, y, z),
+                "G92 E0",
+                "G1 F800 X%d Y%d E%d" % (x_to, y, e)]
+        out.append("G92 E0" if i < n - 1 else "G1 Z1 E%d" % (e - 1))
+    out.append("G92 E0")
+    return "\n".join(out)
+def apply_sync_prime4(mac):
+    """回傳 True＝已展開成四條。不在範圍回 False；在範圍但形狀不符＝SystemExit（不靜默略過）。"""
+    if mac.get("printer_model") not in SYNC_PRIME4_MODELS:
+        return False
+    sg = mac.get("machine_start_gcode")
+    name = mac.get("name")
+    if not isinstance(sg, str):
+        raise SystemExit("[停手] 同進預擠四條：%s 沒有 machine_start_gcode" % name)
+    # 範本檔有行尾空白／CRLF 的歷史 → 逐行去尾再比（內容行不變）
+    norm = "\n".join(l.rstrip() for l in sg.replace("\r\n", "\n").split("\n"))
+    m = _SYNC_PRIME2_RE.search(norm)
+    if not m:
+        raise SystemExit("[停手] 同進預擠四條：%s 的預擠段不是預期的兩條形狀，請人工看過再改規則" % name)
+    xa, xb, y0, y1, e = (int(m.group(k)) for k in ("xa", "xb", "y0", "y1", "e"))
+    if y1 != y0 + 2 or int(m.group("eend")) != e - 1 or xa != -xb:
+        raise SystemExit("[停手] 同進預擠四條：%s 線距／收尾 E／X 對稱不符預期" % name)
+    mac["machine_start_gcode"] = (norm[:m.start()] + m.group("feed")
+                                  + sync_prime4_block(xa, xb, y0, m.group("z"), e) + m.group("tail"))
+    return True
+
 # ★ 預擠點升溫——【2026-07-20 Eric 裁回退・停用】實測失敗：冷噴頭先移到預擠第一點才升溫，
 # 升溫過程殘料滲出、在第一點原地積一坨（前面沒有清噴頭步驟）；需配套「清噴頭」等其他機制
 # 驗證通過才重新納入。函式與 Classic 守衛留存備查（main 4e 呼叫已停用），首發＝主線 04725e02。
@@ -4149,6 +4205,19 @@ def main(src_base):
             u_keys += hit
     print("  全庫製程三項（減小填充回抽 0／懸空降速 1／內部橋接 100%%）：掃 %d 支｜改 %d 支／%d 個鍵｜其中照片磚 %d 支（三項全跟）"
           % (u_seen, u_files, u_keys, u_pt))
+
+    # 4b-9. ★ 高流量同進預擠線 2 條→4 條（Eric 2026-12-06，牌 c-1206-PRM-01；規則見 SYNC_PRIME4_MODELS 註解）。
+    #   post-pass：來源 config、ff_extra／phototile 範本三條產線都在這裡收口；台數釘死 33。
+    _sp4 = 0
+    for _fp in sorted(glob.glob(os.path.join(PINGDIR, "machine", "*nozzle.json"))):
+        _d = json.load(io.open(_fp, encoding="utf-8"))
+        if apply_sync_prime4(_d):
+            jdump(_fp, _d)
+            _sp4 += 1
+    if _sp4 != 33:
+        raise SystemExit("[停手] 同進預擠四條：應恰 33 支機器檔（FD450／600／800 Pro 同進 12＋同進照片磚 9；"
+                         "FF600／FF800 同進 6＋同進照片磚 6），實得 %d" % _sp4)
+    print("  高流量同進預擠線 4 條：%d 支機器檔" % _sp4)
 
     # 4c. 封面（cover 以機型名解析——坑#11）：
     #     家族基本款=機器照片；單料頭/同進 模式卡=透明空白（2026-06-10 使用者定）；孤兒封面刪除
