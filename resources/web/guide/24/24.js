@@ -48,9 +48,12 @@ function ShowPrinterThumb(pItem, strImg)
 
 // PING V3.6：同一個印表機選擇頁分 Fast／Classic，避免再增加精靈步驟。
 const PingClassicModels = new Set([
-	'EDU 200', 'PING 200', 'PING 270', 'PING 300+',
+	'EDU 200', 'PING 200', 'PING 270', 'PING 300+', 'PING 300H',
 	'DUAL 300', 'DUAL 450', 'DUAL 600', 'DUAL 800'
 ]);
+// ⚠ 2026-12-06（牌 c-1206-CLS-01）：T110 新增 PING 300H 時漏補本清單 ⇒ V3.6.5 的 300H 落在 Fast 分頁、
+//    Classic 只剩 8 款（官網／社群寫「9 款」）。新增 Classic 機型時，本清單與 24/24.js 同名清單要一起補；
+//    C++ 端（Plater::is_ping_classic_selected）看機型檔 family 欄，不吃這份清單。
 let PingProductLine = 'fast';
 let PingSearchKeyword = '';
 
@@ -87,7 +90,7 @@ function PingIsPhotoTileModel(vendor, model) {
 // PING 2026-08-13（Eric 裁丙案）：本體變體（無後綴）的顯示名＝該機的**料數**。
 // 值域由實查各系列本體的 default_filament_profile 槽數定（2026-08-13）：
 //   FF600／FF800 ＝ 4 槽 ⇒ 四料｜FD 系與 DUAL 系 ＝ 2 槽 ⇒ 雙料｜其餘（FP300／EDU 200／
-//   PING 200・270・300+／DL1016）＝ 1 槽 ⇒ 單料。
+//   PING 200・270・300+・300H／DL1016）＝ 1 槽 ⇒ 單料。
 // ⚠ Eric 原話是「本體改成雙料」，但那只對 2 槽機成立；FF 系是四料機，一律寫雙料會標錯，
 //   故按槽數推導。要改成一律「雙料」需 Eric 另裁。
 function PingBaseLabel(series) {
