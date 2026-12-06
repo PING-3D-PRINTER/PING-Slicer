@@ -1384,6 +1384,61 @@ for _mn in _f8k_bad:
     err(f"[預擠段 F8000 清零 c-1127-F8K-01] {_mn}: machine_start_gcode 還有 G0/G1 F8000（斜降應 F5000、貼床應 F800）")
 print(f"預擠段 F8000 清零：乾淨 {_f8k_ok} 支｜殘留 {len(_f8k_bad)} 支")
 
+# ★ 高流量同進預擠線 4 條（Eric 2026-12-06「照建議加到 4 條」，牌 c-1206-PRM-01）：
+#   FD450／600／800 Pro 同進＋同進照片磚、FF600／FF800 同進＋同進照片磚＝恰 33 支，G28 之後整段**獨立重算**逐字比對
+#   （不 import 產生器）：進料行 → 4 條來回（Y 每條 +2、每條 E 不變）→ 末條 G1 Z1 E(E−1)。
+#   其餘機型名含「同進」的機器（FD300／FD300 Pro 同進與照片磚、Classic DUAL 同進）必須仍是 2 條，防靜默外溢。
+#   ⚠ 界線：綠燈＝這 33 支的預擠段與下表一致、其餘同進機仍 2 條；它不知道「4 條夠不夠把變質料沖乾淨」，那要看實印。
+_SP4_Y = {"450": -215, "600": -280, "800": -359}
+_SP4_FD_E = {"0.25": 20, "0.4": 30, "0.6": 45, "1.0": 75}
+_SP4_FD_Z = {"0.25": "0.15", "0.4": "0.25", "0.6": "0.35", "1.0": "0.55"}
+def _sp4_expect(model, nz):
+    m = re.fullmatch(r"(FD|FF)(450|600|800)( Pro)? 同進(照片磚)?", model)
+    if not m or (m.group(1) == "FD") != bool(m.group(3)):
+        return None
+    if m.group(1) == "FD":
+        if nz not in _SP4_FD_E:
+            return None
+        feed, xh, e, z = "M6050 S0.5", 50, _SP4_FD_E[nz], _SP4_FD_Z[nz]
+    else:
+        if m.group(2) == "450":
+            return None
+        feed, xh, e, z = "M6052 A25 B25 C25 D25", 100, 60, "0.25"
+    y0 = _SP4_Y[m.group(2)]
+    out = [feed]
+    for i in range(4):
+        xa, xb = (-xh, xh) if i % 2 == 0 else (xh, -xh)
+        out += [f"G0 F{5000 if i == 0 else 800} X{xa} Y{y0 + 2 * i} Z{z}", "G92 E0", f"G1 F800 X{xb} Y{y0 + 2 * i} E{e}"]
+        out.append("G92 E0" if i < 3 else f"G1 Z1 E{e - 1}")
+    out.append("G92 E0")
+    return out
+_sp4_n, _sp2_n = 0, 0
+for _mn, (_k, _d) in presets.items():
+    if _k != "machine" or _d.get("instantiation") != "true":
+        continue
+    _model = _d.get("printer_model", "")
+    if "同進" not in _model:
+        continue
+    _sg = _d.get("machine_start_gcode", "")
+    _after = [l.strip() for l in _sg.split("G28 ;Home", 1)[-1].split("\n") if l.strip()]
+    _nlines = len([l for l in _after if re.match(r"G[123] F800 .*E\d", l)])
+    _exp = _sp4_expect(_model, str(_d.get("printer_variant", "")))
+    if re.fullmatch(r"(FD(450|600|800) Pro|FF(600|800)) 同進(照片磚)?", _model):
+        if _exp is None:
+            err(f"[高流量同進預擠 4 條 c-1206-PRM-01] {_mn}: 口徑 {_d.get('printer_variant')!r} 沒有期望值對照")
+        elif _after != _exp:
+            err(f"[高流量同進預擠 4 條 c-1206-PRM-01] {_mn}: G28 之後與期望不符：{_after!r}")
+        else:
+            _sp4_n += 1
+    else:
+        if _nlines != 2:
+            err(f"[高流量同進預擠 4 條 c-1206-PRM-01 範圍外] {_mn}: 應維持 2 條預擠，實得 {_nlines} 條")
+        else:
+            _sp2_n += 1
+if _sp4_n != 33:
+    err(f"[高流量同進預擠 4 條 c-1206-PRM-01] 應恰 33 支（FD450／600／800 Pro 同進 12＋同進照片磚 9；FF600／FF800 同進 6＋同進照片磚 6），實得 {_sp4_n}")
+print(f"高流量同進預擠線：4 條 {_sp4_n} 支｜範圍外同進機維持 2 條 {_sp2_n} 支")
+
 # 檢查 10-b 射程（c-1109-FDA-01）：鈑金框 FD300 系＝本體／同進／單料頭／關門 各 3 口徑＋同進照片磚 2 口徑＝14 支。
 #   數字不對＝有人改名或加刪變體，判準可能已經沒射到該擋的機型（0 支時檢查 10-b 等於不存在）。
 if len(FD300_SHEET_ACCEL_SEEN) != 14:
