@@ -1456,8 +1456,65 @@ void PrintObject::detect_surfaces_type()
     bool interface_shells = ! spiral_mode && m_config.interface_shells.value;
     size_t num_layers     = spiral_mode ? std::min(size_t(this->printing_region(0).config().bottom_shell_layers), m_layers.size()) : m_layers.size();
 
+    // PING (CFB 2026-12-10, qa #401): a part flagged ping_keep_clear_of_parts (corner fixing block) is a holder, not
+    // a piece of the model: where it ends right below an overhang of the body (support_top_z_distance = 0) or sits
+    // above a receding face of the body, the body would be compared against layer slices containing the block, find
+    // itself "covered", and get neither bottom nor top shells there (sparse infill printed straight onto a block
+    // with 10% infill and no top shell). Thus the regions which do not carry the flag are compared against the layer
+    // slices WITHOUT the flagged regions. The flagged regions themselves keep the full layer slices.
+    // Layers without a flagged region use lslices as they are. Elsewhere the islands of lslices not touched by a
+    // flagged region are taken as they are (lslices of the first layers are not elephant foot compensated while the
+    // region slices are, thus a plain union of the region slices would differ), and the flagged regions grown by half
+    // a nozzle are cut out of the islands they touch (the growth removes the rim an elephant foot compensated block
+    // would leave; the block keeps 0.75 x nozzle off the body, thus the body is not bitten). A rim wider than that
+    // (extreme compensations) stays and locally gives the behaviour before this change.
+    // Not applied with interface_shells: there the part of a region lying on another region is made stBottom below,
+    // and the top is compared against the region itself.
+    std::vector<char>       region_keeps_clear(this->num_printing_regions(), 0);
+    std::vector<ExPolygons> lslices_without_keep_clear;
+    // Whether layer i has a flagged region at all, that is whether lslices_without_keep_clear[i] replaces its lslices.
+    std::vector<char>       layer_has_keep_clear;
+    if (! interface_shells && ! spiral_mode) {
+        bool any_flagged = false;
+        for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id)
+            if (this->printing_region(region_id).config().ping_keep_clear_of_parts.value) {
+                region_keeps_clear[region_id] = 1;
+                any_flagged = true;
+            }
+        if (any_flagged && std::find(region_keeps_clear.begin(), region_keeps_clear.end(), 0) != region_keeps_clear.end()) {
+            const std::vector<double> &nozzle_diameters = this->print()->config().nozzle_diameter.values;
+            const float sliver = float(scale_(0.5 * *std::min_element(nozzle_diameters.begin(), nozzle_diameters.end())));
+            lslices_without_keep_clear.assign(m_layers.size(), ExPolygons());
+            layer_has_keep_clear.assign(m_layers.size(), 0);
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, m_layers.size()),
+                [this, &region_keeps_clear, &lslices_without_keep_clear, &layer_has_keep_clear, sliver](const tbb::blocked_range<size_t> &range) {
+                    for (size_t idx_layer = range.begin(); idx_layer < range.end(); ++ idx_layer) {
+                        m_print->throw_if_canceled();
+                        const Layer *layer = m_layers[idx_layer];
+                        Polygons     flagged;
+                        for (size_t region_id = 0; region_id < region_keeps_clear.size(); ++ region_id)
+                            if (region_keeps_clear[region_id])
+                                polygons_append(flagged, to_polygons(layer->m_regions[region_id]->slices.surfaces));
+                        if (flagged.empty())
+                            continue;
+                        layer_has_keep_clear[idx_layer] = 1;
+                        ExPolygons    &out            = lslices_without_keep_clear[idx_layer];
+                        const Polygons flagged_grown = offset(flagged, sliver);
+                        for (const ExPolygon &island : layer->lslices)
+                            if (intersection_ex(island, flagged).empty())
+                                out.emplace_back(island);
+                            else
+                                append(out, diff_ex(island, flagged_grown));
+                    }
+                });
+            m_print->throw_if_canceled();
+        }
+    }
+
     for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
         BOOST_LOG_TRIVIAL(debug) << "Detecting solid surfaces for region " << region_id << " in parallel - start";
+        // PING (qa #401): see lslices_without_keep_clear above.
+        const bool skip_keep_clear = ! lslices_without_keep_clear.empty() && ! region_keeps_clear[region_id];
 #ifdef SLIC3R_DEBUG_SLICE_PROCESSING
         for (Layer *layer : m_layers)
             layer->m_regions[region_id]->export_region_fill_surfaces_to_svg_debug("1_detect_surfaces_type-initial");
@@ -1476,7 +1533,7 @@ void PrintObject::detect_surfaces_type()
             		((num_layers > 1) ? num_layers - 1 : num_layers) :
             		// In non-spiral vase mode, go over all layers.
             		m_layers.size()),
-            [this, region_id, interface_shells, &surfaces_new](const tbb::blocked_range<size_t>& range) {
+            [this, region_id, interface_shells, skip_keep_clear, &lslices_without_keep_clear, &layer_has_keep_clear, &surfaces_new](const tbb::blocked_range<size_t>& range) {
                 // If we have soluble support material, don't bridge. The overhang will be squished against a soluble layer separating
                 // the support from the print.
                 // BBS: the above logic only applys for normal(auto) support. Complete logic:
@@ -1499,6 +1556,11 @@ void PrintObject::detect_surfaces_type()
                     // unless internal shells are requested
                     Layer       *upper_layer = (idx_layer + 1 < this->layer_count()) ? m_layers[idx_layer + 1] : nullptr;
                     Layer       *lower_layer = (idx_layer > 0) ? m_layers[idx_layer - 1] : nullptr;
+                    // PING (qa #401): layer slices this region is compared against, see lslices_without_keep_clear above.
+                    const ExPolygons *upper_lslices = upper_layer == nullptr ? nullptr :
+                        skip_keep_clear && layer_has_keep_clear[idx_layer + 1] ? &lslices_without_keep_clear[idx_layer + 1] : &upper_layer->lslices;
+                    const ExPolygons *lower_lslices = lower_layer == nullptr ? nullptr :
+                        skip_keep_clear && layer_has_keep_clear[idx_layer - 1] ? &lslices_without_keep_clear[idx_layer - 1] : &lower_layer->lslices;
                     // collapse very narrow parts (using the safety offset in the diff is not enough)
                     const float offset = layerm->flow(frExternalPerimeter).scaled_width() / 10.f;
 
@@ -1514,7 +1576,7 @@ void PrintObject::detect_surfaces_type()
                     if (upper_layer) {
                         ExPolygons upper_slices = interface_shells ?
                             diff_ex(layerm_slices_surfaces, upper_layer->m_regions[region_id]->slices.surfaces, ApplySafetyOffset::Yes) :
-                            diff_ex(layerm_slices_surfaces, upper_layer->lslices, ApplySafetyOffset::Yes);
+                            diff_ex(layerm_slices_surfaces, *upper_lslices, ApplySafetyOffset::Yes);
                         surfaces_append(top, opening_ex(upper_slices, offset), stTop);
                     } else {
                         // if no upper layer, all surfaces of this one are solid
@@ -1540,7 +1602,7 @@ void PrintObject::detect_surfaces_type()
                         surfaces_append(
                             bottom,
                             opening_ex(
-                                diff_ex(layerm_slices_surfaces, lower_layer->lslices, ApplySafetyOffset::Yes),
+                                diff_ex(layerm_slices_surfaces, *lower_lslices, ApplySafetyOffset::Yes),
                                 offset),
                             surface_type_bottom_other);
                         // if user requested internal shells, we need to identify surfaces
