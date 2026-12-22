@@ -79,6 +79,7 @@ function Invoke-Sign([string]$File) {
     $out = Join-Path ([IO.Path]::GetTempPath()) ('ping-signed-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $out | Out-Null
     $signed = Join-Path $out (Split-Path $File -Leaf)
+    # The certificate has "malware blocker enabled" at SSL.com, so the tool must scan before signing.
     # A one-time code is valid for one signature per 30 s window, so wait between attempts.
     foreach ($i in 1..3) {
         Push-Location $root
@@ -87,7 +88,7 @@ function Invoke-Sign([string]$File) {
             $log = & $java -Xmx2048M -jar $jar sign `
                 "-username=$(Get-Secret 'ES_USERNAME')" "-password=$(Get-Secret 'ES_PASSWORD')" `
                 "-credential_id=$(Get-Secret 'ES_CREDENTIAL_ID')" "-totp_secret=$(Get-Secret 'ES_TOTP_SECRET')" `
-                "-input_file_path=$File" "-output_dir_path=$out" 2>&1 | Out-String
+                "-input_file_path=$File" "-output_dir_path=$out" "-malware_block=true" 2>&1 | Out-String
         }
         finally { $ErrorActionPreference = 'Stop'; Pop-Location }
         foreach ($n in $SecretNames) { $log = $log.Replace((Get-Secret $n), '***') }
