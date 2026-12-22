@@ -24,8 +24,8 @@ $ErrorActionPreference = 'Stop'
 
 $Publisher  = 'LINKIN FACTORY CO., LTD.'
 $ToolUrl    = 'https://github.com/SSLcom/CodeSignTool/releases/download/v1.3.2/CodeSignTool-v1.3.2.zip'
-# Pinned after the first Fetch run. Empty = Sign refuses to hand credentials to the tool.
-$ToolSha256 = ''
+# Pinned 2026-12-22 from run 50942725537 (vendor publishes no hash). Empty = Sign refuses to hand credentials to the tool.
+$ToolSha256 = 'F14B1E1EF14BFA1FD00279C363AAB0DEBBF5DCFBA0E4BCDCE5D22BB771DE0E3A'
 $SecretNames = 'ES_USERNAME', 'ES_PASSWORD', 'ES_CREDENTIAL_ID', 'ES_TOTP_SECRET'
 
 function Get-Secret([string]$Name) { [Environment]::GetEnvironmentVariable($Name) }
