@@ -291,6 +291,18 @@ jobs:
           max_releases: 1
 
 # Windows
+      # PING: customer releases (rc/*) are code signed; test builds are not (Eric 2026-11-01).
+      # Checked before the build so a missing secret fails in seconds, not after two hours.
+      - name: Signing preflight
+        if: runner.os == 'Windows' && !vars.SELF_HOSTED && startsWith(github.ref, 'refs/heads/rc/')
+        shell: pwsh
+        env:
+          ES_USERNAME: ${{ secrets.ES_USERNAME }}
+          ES_PASSWORD: ${{ secrets.ES_PASSWORD }}
+          ES_CREDENTIAL_ID: ${{ secrets.ES_CREDENTIAL_ID }}
+          ES_TOTP_SECRET: ${{ secrets.ES_TOTP_SECRET }}
+        run: ./tools/ping/sign_windows.ps1 -Mode Preflight
+
       - name: setup MSVC
         if: runner.os == 'Windows'
         uses: microsoft/setup-msbuild@v2
@@ -318,11 +330,49 @@ jobs:
           WindowsSDKVersion: '10.0.26100.0\'
         run: .\build_release_vs.bat slicer
 
+      # Sign the exe before packing. cpack installs from src/Release, the portable zip from
+      # build/OrcaSlicer: sign once, then put the same signed file in both places.
+      - name: Sign ping-slicer.exe
+        if: runner.os == 'Windows' && !vars.SELF_HOSTED && startsWith(github.ref, 'refs/heads/rc/')
+        shell: pwsh
+        env:
+          ES_USERNAME: ${{ secrets.ES_USERNAME }}
+          ES_PASSWORD: ${{ secrets.ES_PASSWORD }}
+          ES_CREDENTIAL_ID: ${{ secrets.ES_CREDENTIAL_ID }}
+          ES_TOTP_SECRET: ${{ secrets.ES_TOTP_SECRET }}
+        run: |
+          $built = "build/src/Release/ping-slicer.exe"
+          $portable = "build/OrcaSlicer/ping-slicer.exe"
+          if ((Get-FileHash $built).Hash -ne (Get-FileHash $portable).Hash) { throw "The two ping-slicer.exe differ before signing" }
+          ./tools/ping/sign_windows.ps1 -Mode Sign -Path $built
+          Copy-Item $built $portable -Force
+          ./tools/ping/sign_windows.ps1 -Mode Verify -Path $portable
+
       - name: Create installer Win
         if: runner.os == 'Windows' && !vars.SELF_HOSTED
         working-directory: ${{ github.workspace }}/build
         run: |
           cpack -G NSIS
+
+      - name: Sign installer
+        if: runner.os == 'Windows' && !vars.SELF_HOSTED && startsWith(github.ref, 'refs/heads/rc/')
+        shell: pwsh
+        env:
+          ES_USERNAME: ${{ secrets.ES_USERNAME }}
+          ES_PASSWORD: ${{ secrets.ES_PASSWORD }}
+          ES_CREDENTIAL_ID: ${{ secrets.ES_CREDENTIAL_ID }}
+          ES_TOTP_SECRET: ${{ secrets.ES_TOTP_SECRET }}
+        run: |
+          $inst = @(Get-ChildItem build -Filter 'PING_Slicer*.exe' -File)
+          if ($inst.Count -ne 1) { throw "Expected one installer, found $($inst.Count)" }
+          ./tools/ping/sign_windows.ps1 -Mode Sign -Path $inst[0].FullName
+          # cpack re-installs the files itself: prove the exe inside the installer is the signed one
+          $x = Join-Path $env:RUNNER_TEMP 'installer-check'
+          & "C:/Program Files/7-Zip/7z.exe" x $inst[0].FullName "-o$x" ping-slicer.exe -r -y
+          if ($LASTEXITCODE -ne 0) { throw "7z could not open the installer" }
+          $inside = @(Get-ChildItem $x -Recurse -Filter ping-slicer.exe)
+          if ($inside.Count -ne 1) { throw "Expected one ping-slicer.exe inside the installer, found $($inside.Count)" }
+          ./tools/ping/sign_windows.ps1 -Mode Verify -Path $inside[0].FullName
 
       - name: Pack app
         if: runner.os == 'Windows'
