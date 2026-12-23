@@ -1,10 +1,16 @@
-# PING Slicer：給 AI 助理的使用說明（v0.3）
+# PING Slicer：給 AI 助理的使用說明（v0.4）
 
 > 讀者是**客戶電腦上的 AI 助理**（Claude Code、Codex 等會跑指令的 AI）。
 > 讀完這份，你可以替使用者完成：**STL → 用 PING Slicer 切片 → 上傳到 PING 3D 列印機**。
 > 不需要開 PING Slicer 的視窗，全程用命令列。
 >
 > 適用：PING Slicer V3.6.x（Windows）廠內測試版。已實測：FD300＋0.4 噴嘴＋PLA（含有懸空、會長支撐的模型）。其他機型照同樣的方法做，但還沒逐一實測；遇到和本文不符的情況，照實告訴使用者。
+
+## 要印照片磚（把照片或圖示印成兩色立牌）
+
+不要照下面第 2～6 節自己切。改用 `<安裝目錄>\resources\ai\phototile.ps1`，它會做完產圖、切片、混色轉換、檢查與傳檔。
+完整做法在 `<安裝目錄>\resources\ai\skills\ping-phototile\SKILL.md`，**先讀完再動手**。
+使用者用的是 Claude Code、想以後直接講一句話就能印時，可以問他要不要把 `ping-phototile` 整個資料夾複製到 `%USERPROFILE%\.claude\skills\`；他說好才複製。
 
 ## 0. 安全規則（一定要遵守）
 
@@ -37,7 +43,7 @@
 選法：
 
 1. **機型＋口徑**：問使用者（例如「FD300、0.4 噴嘴」）。機台的資訊也可以從第 6 節的 Moonraker 查，但口徑通常查不到，要問。
-   - PING 機型命名：F＝FAST 高速、D＝雙噴頭、P＝單噴頭、字尾 F＝四噴頭、數字＝列印直徑 mm、Pro＝進階款、E＝資安版。
+   - PING 機型命名：F＝FAST 高速、D＝雙料（兩進一出、單噴嘴）、P＝單料、字尾 F＝四料（四進一出、單噴嘴）、數字＝列印直徑 mm、Pro＝進階款、E＝資安版。
    - 機型名後面有「同進」「單料頭」「照片磚」字樣的是特殊模式，使用者沒提就用**不帶這些字的那一個**。
 2. **製程與線材：先用機器檔裡的預設值。** 打開機器檔，讀：
    - `default_print_profile` → 製程檔名（不含 `.json`）
@@ -96,7 +102,7 @@ print(flat("filament", FILAMENT, compat))
 
 - 機器檔和製程檔放在**同一個引數**裡、用分號 `;` 隔開；線材另用 `--load-filaments`。
 - 成功時 exit code 為 0，產出 `<outputdir>\plate_1.gcode`。模型會自動放在平台中央。
-- log 出現 `[error] Invalid T command (T1)` 是正常的：雙噴頭機型（例如 FD300）的起始 gcode 會讓兩個噴頭都預擠一次，而你只載了一支線材。雖然標成 error，但不影響產出，gcode 開頭的 `T1`／`T0` 也要保留。
+- log 出現 `[error] Invalid T command (T1)` 是正常的：雙料機型（例如 FD300）的起始 gcode 會讓兩支料都預擠一次，而你只載了一支線材。雖然標成 error，但不影響產出，gcode 開頭的 `T1`／`T0` 也要保留。
 - 失敗對照：`process not compatible with printer` ＝ 第 3 節的 `compatible_printers` 沒填對；exit 139 且沒訊息 ＝ 踩到第 5 節的限制。
 
 切完先自己檢查 gcode，再回報給使用者。下面後兩項在檔尾附近（約最後 100 行內，不是最後幾行），要用搜尋（grep／Select-String）找，不要只看 tail：
@@ -107,7 +113,7 @@ print(flat("filament", FILAMENT, compat))
 
 ## 5. 已知限制
 
-- **一次只能載一支線材**。`--load-filaments` 給兩支以上會直接當掉（exit 139）。多色、多材料、照片磚請使用者開視窗版切。
+- **一次只能載一支線材**。`--load-filaments` 給兩支以上會直接當掉（exit 139）。多色、多材料請使用者開視窗版切；照片磚用上面那一節的 `phototile.ps1`。
 - **只吃 STL／OBJ／AMF**，不吃 STEP。STEP 請使用者先在視窗版匯入，或用其他工具轉成 STL。
 - **不執行後處理腳本**（`post_process`）。
 - `--outputdir`、`--datadir` 不要放在很長的路徑下（會當掉），用 `D:\_ping_ai\...` 這類短路徑。

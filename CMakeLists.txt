@@ -927,6 +927,9 @@ endif()
 # Resources install target, configure fhs.hpp on UNIX
 if (WIN32)
     install(DIRECTORY "${SLIC3R_RESOURCES_DIR}/" DESTINATION "./resources")
+    # PING：phototile.ps1 靠它分辨正式版（空）與廠內測試版（T 號），兩者的材料庫資料夾不同
+    file(WRITE "${CMAKE_BINARY_DIR}/ping_channel/channel.txt" "${PING_TEST_BUILD}")
+    install(FILES "${CMAKE_BINARY_DIR}/ping_channel/channel.txt" DESTINATION "./resources/ai")
     set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP TRUE)
     include(InstallRequiredSystemLibraries)
     install (PROGRAMS ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS} DESTINATION ".")
