@@ -1,0 +1,37 @@
+# PING: try the Windows signing path on a tiny exe (about 2 minutes) instead of a 2 hour release build.
+# Runs only on claude/sign-win-* branches. Uses one eSigner signature per successful run.
+name: Sign smoke test (Windows)
+on:
+  push:
+    branches: ['claude/sign-win-*']
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: tools/ping
+      - name: Make a tiny exe
+        shell: powershell
+        run: Add-Type -TypeDefinition 'public class P { public static void Main() { System.Console.WriteLine("ok"); } }' -OutputAssembly "$env:RUNNER_TEMP\tiny.exe" -OutputType ConsoleApplication
+      - name: Unsigned file must be rejected
+        shell: pwsh
+        run: |
+          $rejected = $false
+          try { ./tools/ping/sign_windows.ps1 -Mode Verify -Path "$env:RUNNER_TEMP\tiny.exe" } catch { $rejected = $true; Write-Host "rejected as expected: $_" }
+          if (-not $rejected) { throw 'Verify accepted an unsigned file' }
+      - name: Fetch tool (no secrets)
+        shell: pwsh
+        run: ./tools/ping/sign_windows.ps1 -Mode Fetch
+      - name: Sign and verify
+        shell: pwsh
+        env:
+          ES_USERNAME: ${{ secrets.ES_USERNAME }}
+          ES_PASSWORD: ${{ secrets.ES_PASSWORD }}
+          ES_CREDENTIAL_ID: ${{ secrets.ES_CREDENTIAL_ID }}
+          ES_TOTP_SECRET: ${{ secrets.ES_TOTP_SECRET }}
+        run: |
+          ./tools/ping/sign_windows.ps1 -Mode Sign -Path "$env:RUNNER_TEMP\tiny.exe"
+          & "$env:RUNNER_TEMP\tiny.exe"
