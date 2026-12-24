@@ -355,7 +355,7 @@ void Tower::build_split_roles()
     if (m_settings.mode != "dual" || m_palette.size() < 2)
         return;
     // 圈數要夠分：最淺色固定兩圈、其餘每色至少一圈 ⇒ 總圈數 ≥ 色數 + 1（＝ §12 R12-3「塔圈數＝色階數＋1」的下限）。
-    // 寫成 ≥ 而不是 ==，同時顧到兩件事：① K=2 照 R12-4 維持 4 圈（多的那圈併給最深色 ⇒ 與 T044 出貨版逐位相同）
+    // 寫成 ≥ 而不是 ==，同時顧到兩件事：① K=2 照 R12-4 維持 4 圈（多的那圈給最淺色，R12-9）
     // ② 某個色階在這張圖上沒有像素時 palette 會少一色，圈數仍然夠分 ⇒ 不會靜默退回「層首一趟整塔」（白塊回來）。
     const int laps = m_settings.total_laps();
     if (laps < (int) m_palette.size() + 1)
@@ -371,17 +371,15 @@ void Tower::build_split_roles()
     for (size_t i = 1; i < scored.size(); ++i)
         if (std::fabs(scored[i - 1].first - scored[i].first) < 1e-9)
             return;                                // 同亮度分不出誰淺誰深 ⇒ 不猜，照舊整塔
-    // 由淺到深配圈：最淺色拿最外兩圈，其餘由外往內各一圈，最深色把剩下的全收（只有 K=2 的 4 圈特例會多於一圈）。
-    m_split_roles.push_back({ scored.front().second, { laps - 1, laps } });
-    int next_outer = laps - 2;
-    for (size_t i = 1; i < scored.size(); ++i) {
-        const int innermost = i + 1 == scored.size() ? 1 : next_outer;
-        std::vector<int> rings;
-        for (int r = innermost; r <= next_outer; ++r)
-            rings.push_back(r);                    // 已是由內往外，split_plan 再排一次也不變
-        next_outer = innermost - 1;
-        m_split_roles.push_back({ scored[i].second, std::move(rings) });
-    }
+    // 由淺到深配圈（R12-9，Eric 2026-12-24「白色應該是要洗得多一點的。越深的顏色不用洗太多就過去了」）：
+    // 其餘每色由外往內各一圈，**剩下的全歸最淺色、佔最外面**（圈數＝色數＋1 時就是最外兩圈；K=2 的 4 圈＝白 3 深 1）。
+    const int first_light = (int) scored.size();   // 最淺色最內那一圈的圈號（laps ≥ 色數＋1 ⇒ 至少兩圈）
+    std::vector<int> light_rings;
+    for (int r = first_light; r <= laps; ++r)
+        light_rings.push_back(r);
+    m_split_roles.push_back({ scored.front().second, std::move(light_rings) });
+    for (size_t i = 1; i < scored.size(); ++i)
+        m_split_roles.push_back({ scored[i].second, { first_light - (int) i } });
     std::ostringstream os;
     for (size_t i = 0; i < m_split_roles.size(); ++i) {
         os << (i ? " / " : "") << "T" << m_split_roles[i].first << " ring";
@@ -446,17 +444,17 @@ SplitPlan Tower::split_plan(const std::vector<unsigned int>& layer_extruders) co
         }
     }
 
-    // ③ 配圈：規則與 0916 版一字不變，只多一件——**補洗色收回自己的原圈位**。
-    // 其餘缺色併圈的對象依舊只看「本層真的要印的顏色」，**不把圈倒給補洗色**：
+    // ③ 配圈（R12-9，Eric 2026-12-24）：缺色空出來的圈，全部給**本層真的要印的最淺色**。
+    //    每層由淺印到深，下一層的最淺色要沖掉上一層留下的最深色，是最難洗的一趟；舊規則「併給下一個較深的」
+    //    讓它永遠只有兩圈（12-24 FD300 Pro 實印 6 階狗圖：白底出現橫向灰痕）。總圈數不變。
+    // **補洗色只收自己的原圈位，不把圈倒給它**（R12-7）：
     // 補洗是「補一趟」，不是把塔的大半段改成另一支料。以 K=4、本層只有純白為例，
     // 補洗的深色只拿最內第 1 圈，中間缺的那幾圈照舊併給白色（外皮維持最淺）——
     // 不這樣寫的話深色會一口氣吃掉 laps-1 圈，與 Eric 0920「節省時間、減少材料浪費」的裁示相反。
     std::map<unsigned int, std::vector<int>> own;
     for (int i = 0; i < n; ++i) {
         int owner = (present(m_split_roles[i].first) || i == refill_index) ? m_split_roles[i].first : -1;
-        for (int j = i + 1; owner < 0 && j < n; ++j)          // 缺色：先給同層下一個（較深）顏色
-            if (present(m_split_roles[j].first)) owner = m_split_roles[j].first;
-        for (int j = i - 1; owner < 0 && j >= 0; --j)         // 後面沒有：給前一個（較淺）顏色
+        for (int j = 0; owner < 0 && j < n; ++j)              // m_split_roles 由淺到深 ⇒ 第一個在場的就是最淺色
             if (present(m_split_roles[j].first)) owner = m_split_roles[j].first;
         if (owner < 0)
             return SplitPlan();                                // 走不到（any_present 已成立），保險
