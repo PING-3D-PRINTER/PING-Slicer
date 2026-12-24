@@ -881,7 +881,10 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                     if (surface.is_external() && !is_bridge) {
                         if (surface.is_top()) {
                             params.pattern = region_config.top_surface_pattern.value;
-                            params.density = float(region_config.top_surface_density);
+                            // PING (c-1224-CFI-01): a corner fixing block without top shells only gets a stTop as the interface
+                            // carrying the body, which shall be solid whatever the density of the visible top surfaces.
+                            params.density = region_config.ping_keep_clear_of_parts.value && region_config.top_shell_layers.value == 0 ?
+                                100.f : float(region_config.top_surface_density);
                             if (params.density <= 0.0f) continue;
                         } else { // Surface is bottom
                             params.pattern = region_config.bottom_surface_pattern.value;

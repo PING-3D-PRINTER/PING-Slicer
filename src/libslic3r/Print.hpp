@@ -535,6 +535,8 @@ private:
     void bridge_over_infill();
     void clip_fill_surfaces();
     void discover_horizontal_shells();
+    // PING: solid interface on top of the corner fixing blocks where they carry an overhang of the body.
+    void ping_add_fixing_block_interfaces();
     void combine_infill();
     void _generate_support_material();
     std::pair<FillAdaptive::OctreePtr, FillAdaptive::OctreePtr> prepare_adaptive_infill_data(
