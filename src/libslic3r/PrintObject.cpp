@@ -582,6 +582,10 @@ void PrintObject::prepare_infill()
     this->discover_horizontal_shells();
     m_print->throw_if_canceled();
 
+    // PING (CFB 2026-12-24): corner fixing blocks carrying an overhang of the body get a solid interface there.
+    this->ping_add_fixing_block_interfaces();
+    m_print->throw_if_canceled();
+
 #ifdef SLIC3R_DEBUG_SLICE_PROCESSING
     for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
         for (const Layer *layer : m_layers) {
@@ -3713,6 +3717,106 @@ void PrintObject::clip_fill_surfaces()
             layerm->export_region_fill_surfaces_to_svg_debug("6_clip_fill_surfaces");
 #endif
         }
+        m_print->throw_if_canceled();
+    }
+}
+
+// PING (CFB 2026-12-24, c-1224-CFI-01): a corner fixing block (part flagged ping_keep_clear_of_parts) has no top shell
+// and 10% infill. Where an overhang of the body rests on it, the body was printed right onto that sparse infill. Eric
+// 2026-12-24: there the block shall end with an interface, as a support does. Thus the top support_interface_top_layers
+// layers of the block are made solid below such an overhang, in the block's own filament. Tops of a block which carry
+// nothing stay open as before (Eric 2026-09-30: no top shell), and the regions of the body are not touched at all.
+//
+// This is a step of its own and not a top shell of the region, because top_shell_layers could not tell a carrying top
+// from an open one, and with top shells of the block discover_vertical_shells() would project them into the body too.
+void PrintObject::ping_add_fixing_block_interfaces()
+{
+    const int num_interface_layers = m_config.support_interface_top_layers.value;
+    if (num_interface_layers <= 0 || this->print()->config().spiral_mode.value)
+        return;
+
+    std::vector<size_t> blocks, others;
+    for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id)
+        (this->printing_region(region_id).config().ping_keep_clear_of_parts.value ? blocks : others).emplace_back(region_id);
+    if (blocks.empty() || others.empty())
+        return;
+
+    const double z_gap      = std::max(0., m_config.support_top_z_distance.value);
+    const int    num_layers = int(m_layers.size());
+
+    for (size_t region_id : blocks) {
+        // Area of the block at each layer which carries the body: not covered by the block itself one layer up, and with
+        // the body starting above it.
+        std::vector<ExPolygons> carrying(num_layers);
+        tbb::parallel_for(tbb::blocked_range<int>(0, num_layers), [&](const tbb::blocked_range<int> &range) {
+            for (int i = range.begin(); i < range.end(); ++ i) {
+                m_print->throw_if_canceled();
+                const Layer       &layer  = *m_layers[i];
+                const LayerRegion &layerm = *layer.m_regions[region_id];
+                if (layerm.slices.empty() || i + 1 == num_layers)
+                    continue;
+                ExPolygons ends = diff_ex(to_expolygons(layerm.slices.surfaces),
+                    to_expolygons(m_layers[i + 1]->m_regions[region_id]->slices.surfaces), ApplySafetyOffset::Yes);
+                // On a slanted overhang the block recedes layer by layer. A step not wider than one wall is carried by the
+                // wall of the block; only wider ones need an interface.
+                ends = opening_ex(ends, 0.5f * float(layerm.flow(frExternalPerimeter).scaled_width()));
+                if (ends.empty())
+                    continue;
+                // The body starts above the Z gap the block keeps to it (see keep_clear_masks in PrintObjectSlice.cpp). A
+                // block scaled by hand hardly ends exactly there: up to num_interface_layers more layers are accepted,
+                // from there on the support in between has a full interface of its own.
+                const double z_max = layer.print_z + z_gap + (num_interface_layers + 1) * layer.height - EPSILON;
+                Polygons     body;
+                for (int k = i + 1; k < num_layers && m_layers[k]->bottom_z() < z_max; ++ k)
+                    for (size_t other_id : others)
+                        polygons_append(body, to_polygons(m_layers[k]->m_regions[other_id]->slices.surfaces));
+                if (! body.empty())
+                    carrying[i] = intersection_ex(ends, union_ex(body), ApplySafetyOffset::No);
+            }
+        });
+        m_print->throw_if_canceled();
+
+        if (std::all_of(carrying.begin(), carrying.end(), [](const ExPolygons &c) { return c.empty(); }))
+            continue;
+
+        tbb::parallel_for(tbb::blocked_range<int>(0, num_layers), [&](const tbb::blocked_range<int> &range) {
+            for (int i = range.begin(); i < range.end(); ++ i) {
+                m_print->throw_if_canceled();
+                LayerRegion &layerm = *m_layers[i]->m_regions[region_id];
+                if (layerm.fill_surfaces.empty())
+                    continue;
+                // Reach a bit beyond the outline of the body, so that the interface is anchored on the sparse infill.
+                const float margin = 2.f * float(layerm.flow(frExternalPerimeter).scaled_width());
+                // Split the sparse infill only: the bottom shells and the shells the user asked for stay.
+                auto make_solid = [&layerm](const ExPolygons &area, SurfaceType type) {
+                    Surfaces out;
+                    for (const Surface &surface : layerm.fill_surfaces.surfaces) {
+                        ExPolygons solid;
+                        if (surface.surface_type == stInternal)
+                            solid = intersection_ex(ExPolygons{ surface.expolygon }, area);
+                        if (solid.empty()) {
+                            out.emplace_back(surface);
+                            continue;
+                        }
+                        ExPolygons rest = diff_ex(ExPolygons{ surface.expolygon }, area);
+                        for (ExPolygon &expoly : rest)
+                            out.emplace_back(surface, std::move(expoly));
+                        for (ExPolygon &expoly : solid) {
+                            out.emplace_back(surface, std::move(expoly));
+                            out.back().surface_type = type;
+                        }
+                    }
+                    layerm.fill_surfaces.surfaces = std::move(out);
+                };
+                if (! carrying[i].empty())
+                    make_solid(offset_ex(carrying[i], margin), stTop);
+                Polygons below;
+                for (int k = i + 1; k < std::min(num_layers, i + num_interface_layers); ++ k)
+                    polygons_append(below, to_polygons(carrying[k]));
+                if (! below.empty())
+                    make_solid(offset_ex(union_ex(below), margin), stInternalSolid);
+            }
+        });
         m_print->throw_if_canceled();
     }
 }
