@@ -225,6 +225,8 @@ set(lisbslic3r_sources
     GCode/PchipInterpolatorHelper.hpp
     GCode/PingColorMix.cpp
     GCode/PingColorMix.hpp
+    GCode/PingPhotoTilePost.cpp
+    GCode/PingPhotoTilePost.hpp
     GCode/PingCycleTower.cpp
     GCode/PingCycleTower.hpp
     GCode/PingDeltaReach.cpp

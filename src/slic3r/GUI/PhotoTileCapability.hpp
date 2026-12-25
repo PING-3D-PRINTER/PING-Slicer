@@ -26,34 +26,18 @@
 // preset 欄位化（phototile_mode）列為後續硬化項，不擋 C 案。
 // =====================================================================
 
+#include "libslic3r/GCode/PingPhotoTilePost.hpp"
+
 #include <string>
 
 namespace Slic3r {
 class Preset;
-class DynamicPrintConfig;
 namespace GUI {
 
-struct PhotoTileCapability
-{
-    bool        is_photo_tile = false;   // 這台機是不是照片磚機（marker＋家族＋口徑全合法）
-    /* 只看機型名有沒有「同進照片磚」，不管家族／口徑合不合法。
-       誰該用它：**排除性**的判斷（例如混色 UI 要不要藏——Eric 2026-08-22 令照片磚機不給混色）。
-       為什麼不能用 is_photo_tile：那是「這台機能不能拿來產照片磚」的能力判定，口徑不合法時是 false；
-       但一台名字叫「同進照片磚」、口徑被改壞的機器，依然不該冒出混色曲線 UI ⇒ 排除要看 marker。 */
-    bool        has_photo_tile_marker = false;
-    bool        is_mixing     = false;   // 同進混色機（照片磚機是它的子集）
-    bool        is_classic    = false;   // Classic 前代（DUAL 開頭、Marlin）＝照片磚不支援
-    std::string mode;                    // "dual"｜"quad"（非同進機＝空）
-    double      nozzle_mm  = 0.0;        // effective nozzle（讀 nozzle_diameter[0]）
-    std::string preset_name;             // 判定所依據的 preset 名（診斷用）
-    std::string printer_model;           // 判定所依據的 printer_model（診斷用）
-    std::string family;                  // "FD"／"FF"（診斷用）
-    std::string reject_reason;           // 有 marker 卻不算照片磚機時的原因（診斷用）
-};
+// 結構與純函式判定住 libslic3r（命令列切片也要問同一份判定，牌 c-1223-PTCLI-01）；這裡只負責 GUI 端的取用。
+using Slic3r::PhotoTileCapability;
+using Slic3r::photo_tile_capability_of_config;
 
-// 單一判定（純函式）：任一組設定。後處理閘門走這支，不要自己比字串。
-PhotoTileCapability photo_tile_capability_of_config(const DynamicPrintConfig& config,
-                                                    const std::string& preset_name = std::string());
 // 單一判定：任一 preset
 PhotoTileCapability photo_tile_capability_of(const Preset& preset);
 // 單一判定：目前選中的機器（拖放／側卡／生成三處都該問這個）

@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<!-- =====================================================================
+     照片磚命令列執行頁（牌 c-1223-PTCLI-01）
+     由 resources/ai/phototile.ps1 開一個只聽 127.0.0.1 的小伺服器、用 Edge 無頭模式載入；沒有畫面。
+     本頁**不寫第二份實作**：
+       產磚／混色／濾除＝engine.js；選哪支料、排哪個料槽、能不能用＝matflow.js setCheck()；
+       材料庫讀寫格式＝matlib.js；讀校正照片＝calibration.html（用同源 iframe 載入，照人操作的同一條路）。
+     協定：GET job → 做事 → POST result（JSON）與 POST file?name=…（二進位）。
+     ===================================================================== -->
+<html lang="zh-Hant">
+<head><meta charset="utf-8"><title>PING PhotoTile CLI</title></head>
+<body>
+<script src="size_ratio.js"></script>
+<script src="mesh_union.js"></script>
+<script src="engine_protocol.js"></script>
+<script src="engine.js"></script>
+<script src="matlib.js"></script>
+<script src="matflow.js"></script>
+<script src="aiflow.js"></script>
+<script>
+"use strict";
+(function () {
+  const E = window.PhotoTileEngine, M = window.PhotoTileMatLib, F = window.PhotoTileMatFlow, S = window.PingPhotoTileSize;
+  const W_MARGIN = 50;   // 旁邊要留洗料塔的位置（同值住 aiflow.js W_MARGIN）
+  class Stop extends Error { constructor(code, message, extra) { super(message); this.code = code; this.extra = extra || {}; } }
+
+  async function send(name, body) {
+    const r = await fetch('file?name=' + encodeURIComponent(name), { method: 'POST', body });
+    if (!r.ok) throw new Error('結果送不回去：' + name);
+  }
+  const b64Bytes = b => Uint8Array.from(atob(b), c => c.charCodeAt(0));
+
+  /* ---- 圖片：照片、去背 PNG、SVG 都先畫到白底 ---- */
+  async function loadImage(job) {
+    const bytes = await (await fetch('input')).arrayBuffer();
+    const url = URL.createObjectURL(new Blob([bytes], { type: job.mime }));
+    const im = new Image(); im.src = url;
+    try { await im.decode(); } catch (e) { throw new Stop('BAD_IMAGE', '這張圖讀不進來，請換 PNG、JPG 或 SVG。'); }
+    let w = im.naturalWidth, h = im.naturalHeight;
+    if (!w || !h) throw new Stop('BAD_IMAGE', '這張圖沒有寬高。SVG 請在 <svg> 寫上 width、height 與 viewBox。');
+    const longest = Math.max(w, h), k = job.mime === 'image/svg+xml' ? 2000 / longest : Math.min(1, 2400 / longest);
+    w = Math.max(1, Math.round(w * k)); h = Math.max(1, Math.round(h * k));
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    x.fillStyle = '#FFFFFF'; x.fillRect(0, 0, w, h); x.imageSmoothingQuality = 'high'; x.drawImage(im, 0, 0, w, h);
+    URL.revokeObjectURL(url);
+    return c;
+  }
+  /* 去背＝從四邊往內，把背景換成白。判準兩個都要過：跟四邊的主色差不多（tol），而且跟旁邊那一點是連續變化（漸層、淡影子
+     才走得過去，碰到主角的輪廓就停）。剩下的零星碎塊（不到最大那塊的 2%）也當背景。
+     只吃得動乾淨的背景；吃掉多少照實回報，由人看模擬圖決定。 */
+  function whitenBackground(c, tol) {
+    const w = c.width, h = c.height, x = c.getContext('2d'), N = w * h;
+    /* 判斷用模糊過的一份（雜訊不會把背景切碎），塗白塗在原圖上 */
+    const bc = document.createElement('canvas'); bc.width = w; bc.height = h;
+    const bx = bc.getContext('2d', { willReadFrequently: true }); bx.filter = 'blur(' + Math.max(1, Math.round(Math.max(w, h) / 600)) + 'px)'; bx.drawImage(c, 0, 0);
+    const p = bx.getImageData(0, 0, w, h).data, mark = new Uint8Array(N), q = new Int32Array(N); let n = 0, head = 0;
+    const edge = []; for (let i = 0; i < w; i++) edge.push(i, (h - 1) * w + i); for (let j = 0; j < h; j++) edge.push(j * w, j * w + w - 1);
+    const med = k => { const a = edge.map(i => p[i * 4 + k]).sort((u, v) => u - v); return a[a.length >> 1]; };
+    const ref = [med(0), med(1), med(2)], STEP = 5;
+    /* 影子＝同一個色調變暗：亮度放寬到 3 倍，色調照 tol 收緊 */
+    const isBg = i => { const r = p[i * 4], g = p[i * 4 + 1], b = p[i * 4 + 2], dl = (r - ref[0] + g - ref[1] + b - ref[2]) / 3;
+      return Math.abs(dl) <= tol * 3 && Math.hypot(r - ref[0] - dl, g - ref[1] - dl, b - ref[2] - dl) <= tol * 0.35; };
+    const dist = (i, j) => Math.hypot(p[i * 4] - p[j * 4], p[i * 4 + 1] - p[j * 4 + 1], p[i * 4 + 2] - p[j * 4 + 2]);
+    const nb = (i, f) => { const cx = i % w; if (cx > 0) f(i - 1); if (cx < w - 1) f(i + 1); if (i >= w) f(i - w); if (i < N - w) f(i + w); };
+    edge.forEach(i => { if (!mark[i] && Math.hypot(p[i * 4] - ref[0], p[i * 4 + 1] - ref[1], p[i * 4 + 2] - ref[2]) <= tol) { mark[i] = 1; q[n++] = i; } });
+    while (head < n) { const i = q[head++]; nb(i, j => { if (!mark[j] && isBg(j) && dist(i, j) <= STEP) { mark[j] = 1; q[n++] = j; } }); }
+    /* 碎塊 */
+    const comp = new Int32Array(N), sizes = [0];
+    for (let s0 = 0; s0 < N; s0++) { if (mark[s0] || comp[s0]) continue; const id = sizes.length; let a = 0, b = 0; q[b++] = s0; comp[s0] = id;
+      while (a < b) nb(q[a++], j => { if (!mark[j] && !comp[j]) { comp[j] = id; q[b++] = j; } }); sizes.push(b); }
+    let big = 0; for (const v of sizes) if (v > big) big = v;
+    const d = x.getImageData(0, 0, w, h); let count = 0;
+    for (let i = 0; i < N; i++) if (mark[i] || sizes[comp[i]] < big * 0.02) { d.data[i * 4] = d.data[i * 4 + 1] = d.data[i * 4 + 2] = 255; count++; }
+    x.putImageData(d, 0, 0);
+    return Math.round(count / N * 100);
+  }
+
+  /* ---- 尺寸：一律保持圖的比例；寬高都給＝縮進那個框 ---- */
+  function sizeOf(job, c) {
+    const asp = c.width / c.height, r1 = v => Math.round(v * 10) / 10;
+    let w = Number(job.width) || 0, h = Number(job.height) || 0;
+    // 沒講尺寸＝3 小時內印得完的小磚（Eric 2026-12-26）：直式縮進 60×70、橫式與方形縮進 80×55；很扁的圖短邊補到 20
+    if (!w && !h) { [w, h] = asp < 1 ? [60, 70] : [80, 55]; const k = Math.max(1, 20 / Math.min(w, h, w / asp, h * asp)); w *= k; h *= k; }
+    if (w && h) { if (w / h > asp) w = h * asp; else h = w / asp; }
+    else if (w) h = w / asp; else w = h * asp;
+    w = r1(w); h = r1(h);
+    if (w < 20 || h < 20) throw new Stop('SIZE', '照圖的比例算出來是 ' + w + '×' + h + ' mm，太小了（最短邊至少 20 mm）。');
+    const bed = job.bed;
+    if (!bed || !(bed.d > 0) || !(bed.maxH > 0)) throw new Stop('SIZE', '讀不到機台的列印範圍，不能檢查尺寸。');
+    {
+      const layer = E.layerHeightMm('dual', job.nozzle), first = E.firstLayerMm('dual', job.nozzle);
+      const n = Math.floor((bed.maxH - first) / layer + 1e-9), top = Math.floor((first + n * layer) * 10 + 1e-6) / 10;
+      if (h > top) throw new Stop('SIZE', job.printer + ' 最高只能印 ' + top + ' mm，照圖的比例算出來要 ' + h + ' mm。請把尺寸改小。', { maxHeight: top });
+      if (w > bed.d - W_MARGIN) throw new Stop('SIZE', job.printer + ' 最寬只能印 ' + (bed.d - W_MARGIN) + ' mm（旁邊要留洗料塔的位置），照圖的比例算出來要 ' + w + ' mm。請把尺寸改小。', { maxWidth: bed.d - W_MARGIN });
+    }
+    const thick = x => S.thickAutoMm(10, x), m = { bedD: bed.d, maxH: bed.maxH, geo: bed.geo || null }, A = window.PhotoTileAiFlow;
+    if (!A.fitsAt(w, h, thick(h), m).ok) { const mw = A.maxWLocked(w / h, m, thick), mh = r1(mw / asp);
+      throw new Stop('SIZE', job.printer + ' 越往上噴頭搆得到的範圍越小，' + w + '×' + h + ' mm 印不到頂。這張圖最大可以印 ' + mw + '×' + mh + ' mm。', { maxWidth: mw, maxHeight: mh }); }
+    return { widthMm: w, heightMm: h, thickMm: thick(h) };
+  }
+
+  /* ---- 材料 ---- */
+  function readLib(job) {
+    const r = M.parseLib(job.library || '');
+    if (!r.ok) throw new Stop('LIBRARY', '材料庫讀不到：' + r.why);
+    return r.lib;
+  }
+  function listPairs(lib) {
+    const live = M.withoutArchived(lib);
+    return live.pairs.map(p => { const v = F.pairVerdict(live, p.a, p.b);
+      return { a: { type: p.a.type, name: p.a.label, color: p.a.hex }, b: { type: p.b.type, name: p.b.label, color: p.b.hex },
+               measuredAt: p.measuredAt, usable: !!v.ok, maxLevels: v.ok ? v.maxLevels : 0, why: v.ok ? '' : v.why }; });
+  }
+  const isHex = h => /^#[0-9A-Fa-f]{6}$/.test(h || '');
+  function resolveMats(job, lib) {
+    const live = M.withoutArchived(lib), all = M.listMaterials(live);
+    const pick = o => { const name = String(o.name || '').trim();
+      return all.find(m => m.type === o.type && m.label === name) || null; };
+    const a = pick(job.a), b = pick(job.b);
+    if (a && b && a.key === b.key) throw new Stop('MATERIAL', '兩支料是同一支，請確認兩邊各裝什麼顏色。');
+    if (a && b) {
+      const c = F.setCheck(live, 'dual', [a.key, b.key]);
+      if (c.info) return { calibrated: true, info: c.info, slots: c.info.mats.map((m, i) => ({ type: m.type, name: m.label, color: c.info.colors[i] })) };
+      return { calibrated: false, why: c.why, slots: null };
+    }
+    const miss = [[job.a, a], [job.b, b]].filter(x => !x[1]).map(x => '「' + x[0].name + '」');
+    return { calibrated: false, why: miss.join('和') + '還沒校正過', slots: null };
+  }
+  /* 還沒校正＝只給估計：顏色用對話裡講的那個色，最淺的一樣排料 1（matflow.assignSlots） */
+  function estimateSlots(job) {
+    if (!isHex(job.a.color) || !isHex(job.b.color))
+      throw new Stop('NEED_COLOR', '這兩支料還沒校正過，要看估計模擬請給兩支料的大概顏色（例如 -ColorA "#F2F0EB" -ColorB "#6E7077"）。');
+    return F.assignSlots([job.a, job.b].map(o => ({ type: o.type, label: o.name, hex: o.color.toUpperCase() })))
+            .map(m => ({ type: m.type, name: m.label, color: m.hex }));
+  }
+
+  /* ---- 模擬圖：跟產檔走同一組函式（buildGridData → quantizeDual → filterLabels） ---- */
+  async function simulate(c, P, slots, note) {
+    const I = E._internals, bmp = await createImageBitmap(c), img = I.buildGridData(bmp, P.width, P.height, 3200); bmp.close();
+    const q = await I.quantizeDual(img, P, slots, null), f = I.filterLabels(q.rawLabels, img, P, q.palette.length, q.filterStrategy, q.palette);
+    const o = document.createElement('canvas'); o.width = img.w; o.height = img.h;
+    const x = o.getContext('2d'), d = x.createImageData(img.w, img.h), usage = new Array(q.palette.length).fill(0);
+    for (let i = 0; i < img.w * img.h; i++) { const k = f.labels[i], rgb = q.palette[k].rgb; usage[k]++;
+      d.data[i * 4] = rgb[0]; d.data[i * 4 + 1] = rgb[1]; d.data[i * 4 + 2] = rgb[2]; d.data[i * 4 + 3] = 255; }
+    x.putImageData(d, 0, 0);
+    /* 輸出：左原圖、右模擬，下面一行字講清楚這是量過的還是估的 */
+    const H = 900, W = Math.round(H * P.width / P.height), pad = 28, bar = 64, out = document.createElement('canvas');
+    out.width = W * 2 + pad * 3; out.height = H + pad * 2 + bar;
+    const g = out.getContext('2d'); g.fillStyle = '#FFFFFF'; g.fillRect(0, 0, out.width, out.height); g.imageSmoothingQuality = 'high';
+    g.drawImage(c, pad, pad, W, H); g.drawImage(o, pad * 2 + W, pad, W, H);
+    g.strokeStyle = '#D8D8D6'; g.strokeRect(pad, pad, W, H); g.strokeRect(pad * 2 + W, pad, W, H);
+    g.fillStyle = '#202221'; g.font = '600 26px "Noto Sans TC","Microsoft JhengHei",sans-serif';
+    g.fillText('原圖', pad, H + pad + 40, W); g.fillText(note, pad * 2 + W, H + pad + 40, W);
+    await send('preview.png', await new Promise(r => out.toBlob(r, 'image/png')));
+    const n = img.w * img.h;
+    return { calib: q.calib || null, usage: usage.map((u, i) => ({ color: '#' + q.palette[i].rgb.map(v => v.toString(16).padStart(2, '0')).join('').toUpperCase(), percent: Math.round(u / n * 100) })) };
+  }
+
+  async function tile(job) {
+    const lib = readLib(job), mat = resolveMats(job, lib);
+    if (job.action === 'make' && !mat.calibrated)
+      throw new Stop('NEED_CALIBRATION', mat.why + '，不能產生檔案。先校正這一組，或先用 preview 看估計。', { calibratedPairs: listPairs(lib) });
+    const slotInfo = mat.calibrated ? mat.slots : estimateSlots(job);
+    const c = await loadImage(job), removed = job.whiteBackground ? whitenBackground(c, job.backgroundTolerance) : 0;
+    const size = sizeOf(job, c);
+    const cap = mat.calibrated ? mat.info.cap : 8, want = Math.round(Number(job.levels) || 4), levels = Math.max(2, Math.min(want, cap, 8));
+    const slots = slotInfo.map(s => ({ color: s.color }));
+    if (mat.calibrated) slots[0].calib = F.calibRequestFor(lib, mat.info, { calibGen: true, calibStretch: true });
+    const P = { mode: 'dual', nozzle: job.nozzle, width: size.widthMm, height: size.heightMm, thick: size.thickMm, klevels: levels, noiseMm: 1.0, slots };
+    const sim = await simulate(c, P, slots, mat.calibrated ? '印出來的模擬（用量過的顏色）' : '估計，還沒校正，實際顏色會不一樣');
+    if (mat.calibrated && !(sim.calib && sim.calib.applied))
+      throw new Stop('CALIBRATION_NOT_APPLIED', '這組料的校正資料沒有套用成功：' + ((sim.calib && sim.calib.why) || '原因不明'));
+    const res = { calibrated: mat.calibrated, estimate: !mat.calibrated, reason: mat.calibrated ? '' : mat.why, size, levels, maxLevels: cap,
+                  backgroundWhitenedPercent: removed, usage: sim.usage,
+                  load: slotInfo.map((s, i) => ({ feeder: i + 1, type: s.type, name: s.name, color: s.color })) };
+    if (job.action !== 'make') return res;
+
+    const png = c.toDataURL('image/png').split(',')[1];
+    const r = await E.generate({ jobId: 'cli', mode: 'dual', nozzle: job.nozzle, size, klevels: levels, noiseMm: 1.0, pillar: { enabled: true, xyMm: 20 },
+      cycle: { enabled: true, laps: '1,3', sizeMm: 35, gapMm: 15, brimMm: 8 }, seam: { teeth: false, p2aBlock: true }, slots, image: { mime: 'image/png', base64: png } });
+    if (!r.ok) throw new Stop(r.error.code, '產生照片磚失敗：' + r.error.message);
+    await send('tile.3mf', r.blob);
+    res.parts = r.stats.parts;
+    return res;
+  }
+
+  /* ---- 校正片 ---- */
+  async function calibMake(job) {
+    const lib = readLib(job), known = M.listMaterials(M.withoutArchived(lib));
+    const color = o => { const k = known.find(m => m.type === o.type && m.label === String(o.name).trim()); return isHex(o.color) ? o.color.toUpperCase() : (k ? k.hex : null); };
+    const a = color(job.a), b = color(job.b);
+    if (!a || !b) throw new Stop('NEED_COLOR', '請給兩支料的大概顏色（只用來決定誰裝料 1，真正的顏色從照片量）。');
+    const mats = F.assignSlots([{ type: job.a.type, label: String(job.a.name).trim(), hex: a }, { type: job.b.type, label: String(job.b.name).trim(), hex: b }]);
+    if (mats[0].label === mats[1].label) throw new Stop('MATERIAL', '兩支料的名字一樣，請給不同的顏色名。');
+    const r = await E.buildCalibStrip({ hexA: mats[0].hex, hexB: mats[1].hex, nameA: '料A', nameB: '料B' });
+    await send('tile.3mf', r.blob);
+    return { steps: r.s, size: { widthMm: r.width, heightMm: r.height, thickMm: r.thick },
+             load: mats.map((m, i) => ({ feeder: i + 1, type: m.type, name: m.label, color: m.hex })) };
+  }
+
+  /* ---- 讀校正照片：載入 calibration.html，照人操作的順序走（選照片 → 四個角 → 完成） ---- */
+  async function calibRead(job) {
+    const st = job.strip, hx = st.load.map(m => m.color.slice(1));
+    const fr = document.createElement('iframe'); fr.style.cssText = 'width:1400px;height:1000px;border:0';
+    fr.src = 'calibration.html?embedded=1&layout=vstrip&a=' + hx[0] + '&b=' + hx[1] + '&s=' + st.steps.join(',') + '&ssrc=made';
+    const loaded = new Promise(r => { fr.onload = r; }); document.body.appendChild(fr); await loaded;
+    const w = fr.contentWindow, bytes = new Uint8Array(await (await fetch('input')).arrayBuffer());
+    const url = URL.createObjectURL(new Blob([bytes], { type: job.mime }));
+    w.__cliUrl = url; await w.eval('loadImage(window.__cliUrl)');
+    const dim = w.eval('[bmp.width,bmp.height]'), pts = job.corners;
+    if (pts.some(p => p[0] < 0 || p[1] < 0 || p[0] > dim[0] || p[1] > dim[1])) throw new Stop('CORNERS', '角的位置超出照片（照片是 ' + dim.join('×') + ' 像素）。');
+    const turn = pts.map((p, i) => { const q = pts[(i + 1) % 4], r = pts[(i + 2) % 4]; return (q[0] - p[0]) * (r[1] - q[1]) - (q[1] - p[1]) * (r[0] - q[0]); });
+    if (!turn.every(v => v > 0) || pts[0][1] > pts[3][1]) throw new Stop('CORNERS', '四個角的順序不對，請依左上、右上、右下、左下。');
+    w.__cliPts = pts; w.eval('corners=window.__cliPts.map(p=>[p[0],p[1]]);buildCells();stepUI();draw();');
+    const got = new Promise((res, rej) => { setTimeout(() => rej(new Error('校正頁沒有回應')), 8000);
+      window.addEventListener('message', e => { if (e.source === w && e.data && e.data.type === 'phototile_calib_result') { w.postMessage({ type: 'phototile_calib_ack' }, '*'); res(e.data.raw); } }); });
+    w.document.getElementById('btnExport').click();
+    const raw = await got;
+    /* 標出每一格取樣在哪，讓人（或 AI）看一眼有沒有對準 */
+    const cells = w.eval('cells.map(c=>({center:c.center,hex:c.hex,s:c.w[0]/100,spread:c.spread}))');
+    const im = new Image(); im.src = url; await im.decode();
+    const k = Math.min(1, 1400 / Math.max(im.width, im.height)), o = document.createElement('canvas'); o.width = Math.round(im.width * k); o.height = Math.round(im.height * k);
+    const g = o.getContext('2d'); g.drawImage(im, 0, 0, o.width, o.height); g.lineWidth = 3; g.strokeStyle = '#EA4E16';
+    g.beginPath(); pts.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](p[0] * k, p[1] * k)); g.closePath(); g.stroke();
+    cells.forEach(c => { g.fillStyle = c.hex; g.beginPath(); g.arc(c.center[0] * k, c.center[1] * k, 9, 0, 7); g.fill(); g.strokeStyle = '#FFFFFF'; g.lineWidth = 2; g.stroke(); });
+    await send('check.png', await new Promise(r => o.toBlob(r, 'image/png')));
+
+    const tbl = E.calibParseTable(raw), pair = M.pairFromDual(tbl, { materials: st.load.map(m => ({ type: m.type, label: m.name })), measuredAt: job.today, source: 'readback' });
+    const one = M.emptyLib(); M.upsertPair(one, pair); const v = F.pairVerdict(one, pair.a, pair.b);
+    const warn = [], wb = raw['白平衡'] || {};
+    if (!wb['已套用'] || !/白紙/.test(wb['方式'] || '')) warn.push('照片裡沒讀到足夠的白紙，顏色可能帶著燈光的色偏，請把校正片平放在白紙上重拍。');
+    const spread = Math.max(...cells.map(c => c.spread)); if (spread > 20) warn.push('有一格的顏色不均勻，四個角可能沒點準。');
+    /* 20＝拿 2026-09-14 實拍量的：框對準 14（層紋與反光本來就有的）、框到片子外面 24。上下只歪一點的分不出來 ⇒ 靠 check.png 用眼睛看。 */
+    const far = st.load.map((m, i) => { const h = i ? pair.b.hex : pair.a.hex; return Math.abs(E.hexLstar(m.color) - E.hexLstar(h)) > 35 ? '「' + m.name + '」量到 ' + h + '，跟原本講的 ' + m.color + ' 差很多' : ''; }).filter(Boolean);
+    const notes = far.length ? [far.join('；') + '。如果只是原本講的顏色不準，沒有關係。'] : [];
+    /* 料 1 一定是比較淺的那支：量出來反過來＝照片上下顛倒或料裝反 */
+    if (E.hexLstar(pair.a.hex) <= E.hexLstar(pair.b.hex)) warn.push('「' + st.load[0].name + '」量起來比「' + st.load[1].name + '」深——照片可能上下顛倒，或料裝反了。');
+    const usable = !!v.ok && !warn.length;
+    const res = { usable, why: v.ok ? '' : v.why, warnings: warn, notes, maxLevels: v.ok ? v.maxLevels : 0,
+                  measured: cells.map(c => ({ s: c.s, color: c.hex })), unevenness: Math.round(spread * 10) / 10, whiteBalance: wb['方式'] || wb['原因'] || '',
+                  materials: [pair.a, pair.b].map(m => ({ type: m.type, name: m.label, color: m.hex })), saved: false };
+    if (job.save) {
+      if (!usable) throw new Stop('CALIBRATION_REJECTED', '這次量到的不能用，沒有存：' + [v.ok ? '' : v.why].concat(warn).filter(Boolean).join('；'), { result: res });
+      const lib = readLib(job), key = M.pairId(pair.a, pair.b); res.replaced = !!M.getPair(lib, key); M.upsertPair(lib, pair);
+      /* 封存中的同一支料又重新量＝要用它：解除封存，否則存了也選不到 */
+      [pair.a, pair.b].forEach(m => { if (M.isArchived(lib, m)) M.setArchived(lib, m, false); });
+      let text = null; M.setStorage({ name: 'cli', readLib: () => null, writeLib: t => { text = t; }, readLegacy: () => null });
+      const sv = M.save(lib); if (!sv.persisted || !text) throw new Error('材料庫寫不出來：' + sv.why);
+      const back = M.parseLib(text); if (!back.ok || !M.getPair(back.lib, key)) throw new Error('材料庫寫出後讀不回來');
+      await send('material_library.json', new Blob([text])); res.saved = true;
+    }
+    return res;
+  }
+
+  (async () => {
+    let out;
+    try {
+      const job = await (await fetch('job')).json();
+      const run = { list: async j => ({ pairs: listPairs(readLib(j)) }), preview: tile, make: tile, 'calib-make': calibMake, 'calib-read': calibRead }[job.action];
+      if (!run) throw new Stop('BAD_ACTION', '不認得的動作：' + job.action);
+      out = Object.assign({ ok: true }, await run(job));
+    } catch (e) {
+      out = Object.assign({ ok: false, code: e.code || 'INTERNAL', message: String(e && e.message || e) }, e.extra || {});
+    }
+    await fetch('result', { method: 'POST', body: JSON.stringify(out) });
+  })();
+})();
+</script>
+</body>
+</html>
