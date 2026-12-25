@@ -85,17 +85,20 @@
     if (w && h) { if (w / h > asp) w = h * asp; else h = w / asp; }
     else if (w) h = w / asp; else w = h * asp;
     w = r1(w); h = r1(h);
+    const slim = '這張圖太細長，短邊印 20 mm 時長邊就超出機台範圍。請先把圖裁短一點（接近方形最好）再試。';
     if (w < 20 || h < 20) throw new Stop('SIZE', '照圖的比例算出來是 ' + w + '×' + h + ' mm，太小了（最短邊至少 20 mm）。');
     const bed = job.bed;
     if (!bed || !(bed.d > 0) || !(bed.maxH > 0)) throw new Stop('SIZE', '讀不到機台的列印範圍，不能檢查尺寸。');
     {
       const layer = E.layerHeightMm('dual', job.nozzle), first = E.firstLayerMm('dual', job.nozzle);
       const n = Math.floor((bed.maxH - first) / layer + 1e-9), top = Math.floor((first + n * layer) * 10 + 1e-6) / 10;
+      if (20 / asp > top || 20 * asp > bed.d - W_MARGIN) throw new Stop('SIZE', slim);
       if (h > top) throw new Stop('SIZE', job.printer + ' 最高只能印 ' + top + ' mm，照圖的比例算出來要 ' + h + ' mm。請把尺寸改小。', { maxHeight: top });
       if (w > bed.d - W_MARGIN) throw new Stop('SIZE', job.printer + ' 最寬只能印 ' + (bed.d - W_MARGIN) + ' mm（旁邊要留洗料塔的位置），照圖的比例算出來要 ' + w + ' mm。請把尺寸改小。', { maxWidth: bed.d - W_MARGIN });
     }
     const thick = x => S.thickAutoMm(10, x), m = { bedD: bed.d, maxH: bed.maxH, geo: bed.geo || null }, A = window.PhotoTileAiFlow;
     if (!A.fitsAt(w, h, thick(h), m).ok) { const mw = A.maxWLocked(w / h, m, thick), mh = r1(mw / asp);
+      if (!(Math.min(mw, mh) >= 20)) throw new Stop('SIZE', slim);
       throw new Stop('SIZE', job.printer + ' 越往上噴頭搆得到的範圍越小，' + w + '×' + h + ' mm 印不到頂。這張圖最大可以印 ' + mw + '×' + mh + ' mm。', { maxWidth: mw, maxHeight: mh }); }
     return { widthMm: w, heightMm: h, thickMm: thick(h) };
   }
