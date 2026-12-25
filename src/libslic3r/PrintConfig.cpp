@@ -4894,6 +4894,69 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0.));
 
+    // PING(2026-12-26 Eric 裁，牌 c-1226-RAFT-01)：筏層頂面層數＋筏層中段獨立設定。預設都是 0＝沿用現行。
+    // 起因＝舊版 2.1 前三層筏層都是本體料，3.6 的 3 層筏層自動分成底 1＋頂 2，頂面用支撐材，只有第一層是本體料。
+    def = this->add("raft_top_layers", coInt);
+    def->label = L("Raft top layers");
+    def->category = L("Support");
+    def->tooltip = L("Number of raft layers printed as the raft top, counted from the object down. These layers use the support interface filament; the layers below use the support filament. "
+                     "0 means automatic: half of the raft layers, rounded up. "
+                     "The first layer is always kept as the raft base, so at most the number of raft layers minus one is used. "
+                     "Not used when the raft has only one layer.");
+    def->sidetext = L("layers");
+    def->min = 0;
+    def->max = 100;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(0));
+
+    def = this->add("raft_mid_density", coPercent);
+    def->label = L("Raft middle density");
+    def->category = L("Support");
+    def->tooltip = L("Density of the raft middle layers, the layers between the first raft layer and the raft top. The feet of the support columns on these layers are filled together with the raft. "
+                     "100% means the lines touch each other. "
+                     "0 means the same as the support base (computed from the base pattern spacing). "
+                     "Not used when the raft has no middle layers.");
+    def->sidetext = "%";
+    def->min = 0;
+    def->max = 100;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(0));
+
+    def = this->add("raft_mid_line_width", coFloatOrPercent);
+    def->label = L("Raft middle line width");
+    def->category = L("Support");
+    def->tooltip = L("Line width of the raft middle layers. If expressed as a %, it will be computed over the nozzle diameter. "
+                     "0 means the same as the support line width. "
+                     "Not used when the raft has no middle layers.");
+    def->sidetext = L("mm or %");
+    def->ratio_over = "nozzle_diameter";
+    def->min = 0;
+    def->max = 1000;
+    def->max_literal = 10;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloatOrPercent(0., false));
+
+    def = this->add("raft_mid_layer_height", coFloat);
+    def->label = L("Raft middle layer height");
+    def->category = L("Support");
+    def->tooltip = L("Layer height of the raft middle layers. "
+                     "0 means automatic: the larger of the layer height and 0.75 x nozzle diameter. "
+                     "Not used when the raft has no middle layers.");
+    def->sidetext = L("mm");	// milimeters, CIS languages need translation
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
+    def = this->add("raft_mid_speed", coFloat);
+    def->label = L("Raft middle speed");
+    def->category = L("Support");
+    def->tooltip = L("Speed of the raft middle layers. 0 means the same as the support speed. "
+                     "Not used when the raft has no middle layers.");
+    def->sidetext = L("mm/s");	// milimeters per second, CIS languages need translation
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
     def = this->add("resolution", coFloat);
     def->label = L("Resolution");
     def->tooltip = L("The G-code path is generated after simplifying the contour of models to avoid too many points and G-code lines. "

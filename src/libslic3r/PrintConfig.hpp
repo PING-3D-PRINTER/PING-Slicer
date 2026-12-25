@@ -921,6 +921,12 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloatOrPercent,      raft_bottom_line_width))
     ((ConfigOptionPercent,             raft_bottom_density))
     ((ConfigOptionFloat,               raft_bottom_speed))
+    // PING(2026-12-26 Eric 裁，牌 c-1226-RAFT-01)：筏層頂面層數＋筏層中段獨立設定。5 鍵預設 0＝沿用現行；頂面層數筏層 2 層以上才作用，中段四格有中段才作用。
+    ((ConfigOptionInt,                 raft_top_layers))
+    ((ConfigOptionPercent,             raft_mid_density))
+    ((ConfigOptionFloatOrPercent,      raft_mid_line_width))
+    ((ConfigOptionFloat,               raft_mid_layer_height))
+    ((ConfigOptionFloat,               raft_mid_speed))
     ((ConfigOptionEnum<SeamPosition>,  seam_position))
     ((ConfigOptionBool,                staggered_inner_seams))
     ((ConfigOptionFloat,               slice_closing_radius))

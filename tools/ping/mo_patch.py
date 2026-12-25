@@ -370,6 +370,51 @@ NEW_ENTRIES = {
     "Raft first layer density must be between 0 and 100%.": "筏層首層密度要在 0～100% 之間，請調整「筏層首層密度」。",
     "Raft first layer line width is too large.": "筏層首層線寬太寬，請調小「筏層首層線寬」。",
     "Raft first layer line width must be larger than the initial layer height.": "筏層首層線寬必須大於首層層高，請調大「筏層首層線寬」。",
+    # PING（2026-12-26・牌 c-1226-RAFT-01）：筏層頂面層數＋中段 4 格＋切片前的錯誤訊息＋欄位旁的實際層數。
+    #   src/libslic3r/PrintConfig.cpp（raft_top_layers／raft_mid_*）、src/libslic3r/Print.cpp（validate）、src/slic3r/GUI/Tab.cpp。
+    #   名稱照改碼計畫第三節（Eric 12-26「照建議開工」）。
+    "Raft top layers": "筏層頂面層數",
+    (
+        "Number of raft layers printed as the raft top, counted from the object down. These layers use the support interface filament; the layers below use the support filament. "
+        "0 means automatic: half of the raft layers, rounded up. "
+        "The first layer is always kept as the raft base, so at most the number of raft layers minus one is used. "
+        "Not used when the raft has only one layer."
+    ): "筏層裡有幾層當頂面，從本體往下數。頂面用「支撐面」那支線材，下面的中段與首層用「支撐主體」那支線材。0＝自動（筏層層數的一半，有餘數進位）。"
+       "貼床那層一定會留著，所以最多用到「筏層層數減 1」，填超過就照最多的算。筏層只有 1 層時不作用。",
+    "Raft middle density": "筏層中段密度",
+    (
+        "Density of the raft middle layers, the layers between the first raft layer and the raft top. The feet of the support columns on these layers are filled together with the raft. "
+        "100% means the lines touch each other. "
+        "0 means the same as the support base (computed from the base pattern spacing). "
+        "Not used when the raft has no middle layers."
+    ): "筏層中段（貼床那層以上、頂面以下）的疏密，這幾層的支撐柱腳會跟筏層整塊一起鋪。100%＝線與線相接、鋪滿；0＝跟支撐主體一樣（照「主體圖案線距」算）。沒有中段時不作用。",
+    "Raft middle line width": "筏層中段線寬",
+    (
+        "Line width of the raft middle layers. If expressed as a %, it will be computed over the nozzle diameter. "
+        "0 means the same as the support line width. "
+        "Not used when the raft has no middle layers."
+    ): "筏層中段的線寬。填 % 時以噴嘴口徑為基準（100%＝噴嘴口徑）。0＝跟支撐線寬一樣。沒有中段時不作用。",
+    "Raft middle layer height": "筏層中段層高",
+    (
+        "Layer height of the raft middle layers. "
+        "0 means automatic: the larger of the layer height and 0.75 x nozzle diameter. "
+        "Not used when the raft has no middle layers."
+    ): "筏層中段每一層的厚度。0＝自動（層高與 0.75×噴嘴口徑取大的）。沒有中段時不作用。",
+    "Raft middle speed": "筏層中段速度",
+    (
+        "Speed of the raft middle layers. 0 means the same as the support speed. "
+        "Not used when the raft has no middle layers."
+    ): "筏層中段的列印速度。0＝跟支撐的速度一樣。沒有中段時不作用。",
+    "Actual: %1%": "實際 %1% 層",
+    "Raft middle density must be between 0 and 100%.": "筏層中段密度要在 0～100% 之間，請調整「筏層中段密度」。",
+    "Raft middle layer height is out of the printable range of the support nozzle.": "筏層中段層高超出支撐那支噴嘴能印的範圍，請調整「筏層中段層高」。",
+    "Raft middle line width is too large.": "筏層中段線寬太寬，請調小「筏層中段線寬」。",
+    (
+        "Raft middle line width must be larger than the raft middle layer height. "
+        "Please set both the raft middle line width and the raft middle layer height."
+    ): "筏層中段的線寬必須大於層高。請把「筏層中段線寬」與「筏層中段層高」一起填。",
+    "The prime tower requires that all objects have the same number of raft top layers.": "開換料塔時，同一盤每個物件的筏層頂面層數要一樣，請調整「筏層頂面層數」。",
+    "The prime tower requires that all objects have the same raft middle layer height.": "開換料塔時，同一盤每個物件的筏層中段層高要一樣，請調整「筏層中段層高」。",
 }
 
 

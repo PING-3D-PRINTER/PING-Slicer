@@ -25,6 +25,31 @@ class DynamicPrintConfig;
 // Parameters to guide object slicing and support generation.
 // The slicing parameters account for a raft and whether the 1st object layer is printed with a normal or a bridging flow
 // (using a normal flow over a soluble support, using a bridging flow over a non-soluble support).
+// PING(2026-12-26 Eric 裁，牌 c-1226-RAFT-01)：筏層各段的層數。切片、檢查、介面都用這一個函式，不各寫一份公式。
+struct PingRaftSplit
+{
+    // 貼床那層＋中段。貼床以外的中段層數＝mid()。
+    size_t base { 0 };
+    // 頂面（含本體坐的那層）。
+    size_t top  { 0 };
+    size_t mid() const { return base > 1 ? base - 1 : 0; }
+
+    // raft_top_layers：0（含負數）＝自動，照原本的 (層數＋1)/2；有填就用填的，上限＝層數－1（貼床那層一定要留）。
+    // 筏層 0 層、1 層不看 raft_top_layers：1 層照原本的表示法＝底 0、頂 1。
+    static PingRaftSplit create(int raft_layers, int raft_top_layers)
+    {
+        PingRaftSplit s;
+        if (raft_layers <= 0)
+            return s;
+        const size_t total = size_t(raft_layers);
+        s.top = (total + 1) / 2;
+        if (total >= 2 && raft_top_layers > 0)
+            s.top = std::min(size_t(raft_top_layers), total - 1);
+        s.base = total - s.top;
+        return s;
+    }
+};
+
 struct SlicingParameters
 {
 	SlicingParameters() = default;

@@ -6493,6 +6493,15 @@ std::string GCode::_extrude(const ExtrusionPath &path, std::string description, 
                         speed = m_config.raft_top_speed.value;
                 }
             }
+            // PING(2026-12-26 Eric 裁，牌 c-1226-RAFT-01)：筏層中段速度。判法＝角色是「支撐」，而且這一層在該物件的底座高度內、底座 2 層以上。
+            // organic 穿過這幾層的樹幹角色與高度都一樣，會一起用中段速度（計畫已說明、接受）。貼床那層由下面的首層速度蓋掉。
+            if (path.role() == erSupportMaterial && m_config.raft_mid_speed.value > 0. && m_layer != nullptr) {
+                if (const SupportLayer *support_layer = dynamic_cast<const SupportLayer*>(m_layer); support_layer != nullptr) {
+                    const SlicingParameters &slicing_params = support_layer->object()->slicing_parameters();
+                    if (slicing_params.base_raft_layers >= 2 && support_layer->print_z < slicing_params.raft_base_top_z + EPSILON)
+                        speed = m_config.raft_mid_speed.value;
+                }
+            }
         } else {
             throw Slic3r::InvalidArgument("Invalid speed");
         }

@@ -1385,6 +1385,15 @@ void TreeSupport::generate_toolpaths()
         fill_params.density = layer_nr == 0 ? m_support_params.ping_raft_bottom_density : raft_density;   // PING(c-1112-RAFT-04)
         fill_params.dont_adjust = true;
 
+        // PING(2026-12-26 Eric 裁，牌 c-1226-RAFT-01)：筏層中段走新算法。範圍照現行（整塊鋪），只換流量、線距與方向。
+        if (layer_nr > 0 && m_support_params.ping_raft_mid.custom_flow) {
+            support_flow         = m_support_params.ping_raft_mid_flow(ts_layer->height);
+            // 這一套的頂面在垂直沒生效時每層都是 PI/2（見下面 raft interfaces）。
+            filler_raft->angle   = m_support_params.ping_raft_mid_angle(layer_nr, m_slicing_params, float(PI / 2));
+            filler_raft->spacing = support_flow.spacing();
+            fill_params.density  = float(m_support_params.ping_raft_mid.density);
+        }
+
         // wall of first layer raft
         if (layer_nr == 0) {
             Flow flow = Flow(raft_layer_width, ts_layer->height, nozzle_diameter);   // PING(c-1112-RAFT-04)

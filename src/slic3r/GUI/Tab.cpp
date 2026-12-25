@@ -2904,6 +2904,20 @@ void TabPrint::build()
 
         optgroup = page->new_optgroup(L("Raft"), L"param_raft");
         optgroup->append_single_option_line("raft_layers", "support_settings_raft");
+        // PING 2026-12-26 (c-1226-RAFT-01)：筏層頂面層數緊接筏層層數（兩格一起決定誰印幾層）；中段 4 格放在頂面與首層兩組中間，照實物上到下的順序。
+        // 填 0（自動）或填超過上限時，欄位旁寫出實際用幾層；文字在 toggle_options() 更新。
+        {
+            Line raft_top_layers_line = optgroup->create_single_option_line("raft_top_layers", "support_settings_raft");
+            raft_top_layers_line.append_widget([this](wxWindow *parent) {
+                m_ping_raft_top_layers_hint = new wxStaticText(parent, wxID_ANY, wxEmptyString);
+                m_ping_raft_top_layers_hint->SetFont(wxGetApp().normal_font());
+                m_ping_raft_top_layers_hint->SetForegroundColour(wxGetApp().get_label_clr_default());
+                auto sizer = new wxBoxSizer(wxHORIZONTAL);
+                sizer->Add(m_ping_raft_top_layers_hint, 0, wxALIGN_CENTER_VERTICAL);
+                return sizer;
+            });
+            optgroup->append_line(raft_top_layers_line);
+        }
         optgroup->append_single_option_line("raft_contact_distance", "support_settings_raft");
         // PING 2026-11-11 (c-1111-RAFT-02)：筏層頂面獨立設定 5 格，全部放「筏層」群組、接在筏層 Z 間距下面
         // （Eric 11-11 裁 N2：不分散到「品質」「速度」頁，依據＝09-30「主要是我沒有找到它可以調」）。
@@ -2912,6 +2926,10 @@ void TabPrint::build()
         optgroup->append_single_option_line("raft_top_line_width", "support_settings_raft");
         optgroup->append_single_option_line("raft_top_layer_height", "support_settings_raft");
         optgroup->append_single_option_line("raft_top_speed", "support_settings_raft");
+        optgroup->append_single_option_line("raft_mid_density", "support_settings_raft");
+        optgroup->append_single_option_line("raft_mid_line_width", "support_settings_raft");
+        optgroup->append_single_option_line("raft_mid_layer_height", "support_settings_raft");
+        optgroup->append_single_option_line("raft_mid_speed", "support_settings_raft");
         // PING 2026-11-12 (c-1112-RAFT-04)：「頂面與本體第一層垂直」固定生效、介面拿掉（Eric「一定要勾，可以隱藏」）。
         // 筏層首層 3 格接在頂面那幾格下面，同一個群組（依據同上：Eric 09-30「主要是我沒有找到它可以調」）。
         optgroup->append_single_option_line("raft_bottom_line_width", "support_settings_raft");
@@ -3140,6 +3158,18 @@ void TabPrint::toggle_options()
 
     m_config_manipulation.toggle_print_fff_options(m_config, m_type < Preset::TYPE_COUNT);
 
+    // PING(c-1226-RAFT-01)：填的跟實際用的不同時（0＝自動、或超過上限），在欄位旁寫出實際用幾層。
+    if (m_ping_raft_top_layers_hint) {
+        const int           raft_layers = m_config->opt_int("raft_layers");
+        const int           top_layers  = m_config->opt_int("raft_top_layers");
+        const PingRaftSplit split       = PingRaftSplit::create(raft_layers, top_layers);
+        wxString hint;
+        if (raft_layers >= 2 && int(split.top) != top_layers)
+            hint = format_wxstr(_L("Actual: %1%"), split.top);
+        if (m_ping_raft_top_layers_hint->GetLabel() != hint)
+            m_ping_raft_top_layers_hint->SetLabel(hint);
+    }
+
     Field *field = m_active_page->get_field("support_style");
     auto   support_type = m_config->opt_enum<SupportType>("support_type");
     if (auto choice = dynamic_cast<Choice*>(field)) {
@@ -3230,6 +3260,7 @@ void TabPrint::clear_pages()
 
     m_recommended_thin_wall_thickness_description_line = nullptr;
     m_top_bottom_shell_thickness_explanation = nullptr;
+    m_ping_raft_top_layers_hint = nullptr;
 }
 
 //BBS: GUI refactor

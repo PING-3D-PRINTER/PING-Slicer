@@ -495,6 +495,8 @@ public:
 private:
 	ogStaticText*	m_recommended_thin_wall_thickness_description_line = nullptr;
 	ogStaticText*	m_top_bottom_shell_thickness_explanation = nullptr;
+	// PING(c-1226-RAFT-01)：「筏層頂面層數」旁邊那句「實際用幾層」。
+	wxStaticText*	m_ping_raft_top_layers_hint = nullptr;
 };
 
 class TabPrintModel : public TabPrint

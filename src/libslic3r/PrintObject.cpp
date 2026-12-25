@@ -1104,6 +1104,9 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "raft_contact_distance"
             // PING(c-1111-RAFT-02)：筏層頂面層高會改到筏層頂與本體起始高度，跟筏層層數同組，要重新切片。
             || opt_key == "raft_top_layer_height"
+            // PING(c-1226-RAFT-01)：頂面層數與中段層高同理。
+            || opt_key == "raft_top_layers"
+            || opt_key == "raft_mid_layer_height"
             || opt_key == "slice_closing_radius"
             || opt_key == "slicing_mode"
             || opt_key == "slowdown_for_curled_perimeters"
@@ -1185,6 +1188,9 @@ bool PrintObject::invalidate_state_by_config_options(
             // PING(c-1112-RAFT-04)：筏層第一層的線寬、密度只影響支撐（筏層）的路徑。
             || opt_key == "raft_bottom_line_width"
             || opt_key == "raft_bottom_density"
+            // PING(c-1226-RAFT-01)：筏層中段的線寬、密度只影響支撐（筏層）的路徑。
+            || opt_key == "raft_mid_line_width"
+            || opt_key == "raft_mid_density"
             || opt_key == "bridge_no_support"
             || opt_key == "max_bridge_length"
             || opt_key == "initial_layer_line_width"
@@ -1349,6 +1355,8 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "raft_top_speed"
             // PING(c-1112-RAFT-04)：筏層第一層速度只在輸出 G-code 時套用。
             || opt_key == "raft_bottom_speed"
+            // PING(c-1226-RAFT-01)：筏層中段速度只在輸出 G-code 時套用。
+            || opt_key == "raft_mid_speed"
             || opt_key == "overhang_1_4_speed"
             || opt_key == "overhang_2_4_speed"
             || opt_key == "overhang_3_4_speed"

@@ -9,6 +9,7 @@
 #include "libslic3r/MaterialType.hpp"
 #include "MsgDialog.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/Slicing.hpp"
 #include "Plater.hpp"
 
 #include <wx/msgdlg.h>
@@ -817,6 +818,15 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
         // PING(c-1112-RAFT-04)：筏層首層 3 格——沒有筏層時收起來；筏層 1 層以上都作用（那一層就是貼床層）。
         for (auto el : { "raft_bottom_line_width", "raft_bottom_density", "raft_bottom_speed" })
             toggle_line(el, have_raft);
+        // PING(c-1226-RAFT-01)：頂面層數與中段 4 格——沒有筏層時收起來；筏層 1 層時頂面層數灰掉；分配後沒有中段時中段 4 格灰掉。
+        // 有沒有中段跟切片端問同一個函式。
+        toggle_line("raft_top_layers", have_raft);
+        toggle_field("raft_top_layers", raft_top_active);
+        const bool raft_has_mid = PingRaftSplit::create(config->opt_int("raft_layers"), config->opt_int("raft_top_layers")).mid() > 0;
+        for (auto el : { "raft_mid_density", "raft_mid_line_width", "raft_mid_layer_height", "raft_mid_speed" }) {
+            toggle_line(el, have_raft);
+            toggle_field(el, raft_has_mid);
+        }
     }
 
     bool has_ironing = (config->opt_enum<IroningType>("ironing_type") != IroningType::NoIroning);

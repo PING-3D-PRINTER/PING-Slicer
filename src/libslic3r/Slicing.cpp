@@ -130,8 +130,10 @@ SlicingParameters SlicingParameters::create_from_config(
     }
 
     if (params.base_raft_layers > 0) {
-		params.interface_raft_layers = (params.base_raft_layers + 1) / 2;
-        params.base_raft_layers -= params.interface_raft_layers;
+        // PING(2026-12-26 Eric 裁，牌 c-1226-RAFT-01)：頂面幾層可以自己填（0＝原本的 (層數＋1)/2）。
+        const PingRaftSplit raft_split = PingRaftSplit::create(object_config.raft_layers.value, object_config.raft_top_layers.value);
+        params.interface_raft_layers = raft_split.top;
+        params.base_raft_layers      = raft_split.base;
         // Use as large as possible layer height for the intermediate raft layers.
         params.base_raft_layer_height       = std::max(params.layer_height, 0.75 * support_material_extruder_dmr);
         params.interface_raft_layer_height  = std::max(params.layer_height, 0.75 * support_material_interface_extruder_dmr);
@@ -148,6 +150,10 @@ SlicingParameters SlicingParameters::create_from_config(
             params.interface_raft_layer_height = object_config.raft_top_layer_height.value;
             params.contact_raft_layer_height   = object_config.raft_top_layer_height.value;
         }
+        // PING(c-1226-RAFT-01)：筏層中段層高。0＝上面的自動值；沒有中段時不作用。跟自動值相同時沿用自動值本身，理由同上。
+        if (raft_split.mid() > 0 && object_config.raft_mid_layer_height.value > 0. &&
+            std::abs(object_config.raft_mid_layer_height.value - params.base_raft_layer_height) > EPSILON)
+            params.base_raft_layer_height = object_config.raft_mid_layer_height.value;
     }
 
     if (params.has_raft()) {
