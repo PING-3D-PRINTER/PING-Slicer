@@ -1527,8 +1527,8 @@ void generate_support_toolpaths(
                         const float mid_density = float(support_params.ping_raft_mid.density);
                         std::unique_ptr<Fill> filler_mid(Fill::new_from_type(mid_density > 0.95f ? ipRectilinear : ipSupportBase));
                         filler_mid->set_bounding_box(bbox_object);
-                        // 頂面最下面那層的 interface_id 是 0（底座層不計入介面編號，見 generate_support_layers）。
-                        filler_mid->angle   = support_params.ping_raft_mid_angle(support_layer_id, slicing_params, support_params.raft_interface_angle(0));
+                        // 頂面最下面那層的 interface_id 是 0；頂面只有 1 層時那層只有接觸層，編號是 1（見 generate_support_layers）。
+                        filler_mid->angle   = support_params.ping_raft_mid_angle(support_layer_id, slicing_params, support_params.raft_interface_angle(slicing_params.interface_raft_layers == 1 ? 1 : 0));
                         filler_mid->spacing = mid_flow.spacing();
                         filler_mid->link_max_length = coord_t(scale_(filler_mid->spacing * link_max_length_factor / mid_density));
                         fill_expolygons_with_sheath_generate_paths(

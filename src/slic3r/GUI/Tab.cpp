@@ -44,6 +44,7 @@
 #include "Notebook.hpp"
 
 #include "Widgets/Label.hpp"
+#include "Widgets/SpinInput.hpp"
 #include "Widgets/TabCtrl.hpp"
 #include "MarkdownTip.hpp"
 #include "Search.hpp"
@@ -2905,19 +2906,8 @@ void TabPrint::build()
         optgroup = page->new_optgroup(L("Raft"), L"param_raft");
         optgroup->append_single_option_line("raft_layers", "support_settings_raft");
         // PING 2026-12-26 (c-1226-RAFT-01)：筏層頂面層數緊接筏層層數（兩格一起決定誰印幾層）；中段 4 格放在頂面與首層兩組中間，照實物上到下的順序。
-        // 填 0（自動）或填超過上限時，欄位旁寫出實際用幾層；文字在 toggle_options() 更新。
-        {
-            Line raft_top_layers_line = optgroup->create_single_option_line("raft_top_layers", "support_settings_raft");
-            raft_top_layers_line.append_widget([this](wxWindow *parent) {
-                m_ping_raft_top_layers_hint = new wxStaticText(parent, wxID_ANY, wxEmptyString);
-                m_ping_raft_top_layers_hint->SetFont(wxGetApp().normal_font());
-                m_ping_raft_top_layers_hint->SetForegroundColour(wxGetApp().get_label_clr_default());
-                auto sizer = new wxBoxSizer(wxHORIZONTAL);
-                sizer->Add(m_ping_raft_top_layers_hint, 0, wxALIGN_CENTER_VERTICAL);
-                return sizer;
-            });
-            optgroup->append_line(raft_top_layers_line);
-        }
+        // 填 0（自動）或填超過上限時，欄位裡的單位改寫成「實際 N 層」；在 toggle_options() 更新。
+        optgroup->append_single_option_line("raft_top_layers", "support_settings_raft");
         optgroup->append_single_option_line("raft_contact_distance", "support_settings_raft");
         // PING 2026-11-11 (c-1111-RAFT-02)：筏層頂面獨立設定 5 格，全部放「筏層」群組、接在筏層 Z 間距下面
         // （Eric 11-11 裁 N2：不分散到「品質」「速度」頁，依據＝09-30「主要是我沒有找到它可以調」）。
@@ -3158,17 +3148,18 @@ void TabPrint::toggle_options()
 
     m_config_manipulation.toggle_print_fff_options(m_config, m_type < Preset::TYPE_COUNT);
 
-    // PING(c-1226-RAFT-01)：填的跟實際用的不同時（0＝自動、或超過上限），在欄位旁寫出實際用幾層。
-    if (m_ping_raft_top_layers_hint) {
-        const int           raft_layers = m_config->opt_int("raft_layers");
-        const int           top_layers  = m_config->opt_int("raft_top_layers");
-        const PingRaftSplit split       = PingRaftSplit::create(raft_layers, top_layers);
-        wxString hint;
-        if (raft_layers >= 2 && int(split.top) != top_layers)
-            hint = format_wxstr(_L("Actual: %1%"), split.top);
-        if (m_ping_raft_top_layers_hint->GetLabel() != hint)
-            m_ping_raft_top_layers_hint->SetLabel(hint);
-    }
+    // PING(c-1226-RAFT-01)：填的跟實際用的不同時（0＝自動、或超過上限），單位「層」改寫成「實際 N 層」。
+    // 寫在輸入框自己的單位位置：側欄右邊放不下另一個元件，而且只有一個附加元件時 OptionsGroup::activate_line 會存取空指標。
+    if (Field *top_layers_field = m_active_page->get_field("raft_top_layers"))
+        if (auto spin = dynamic_cast<SpinInput *>(top_layers_field->getWindow())) {
+            const int           raft_layers = m_config->opt_int("raft_layers");
+            const int           top_layers  = m_config->opt_int("raft_top_layers");
+            const PingRaftSplit split       = PingRaftSplit::create(raft_layers, top_layers);
+            const wxString      unit        = raft_layers >= 2 && int(split.top) != top_layers ?
+                format_wxstr(_L("Actual: %1%"), split.top) : _L("layers");
+            if (spin->GetLabel() != unit)
+                spin->SetLabel(unit);
+        }
 
     Field *field = m_active_page->get_field("support_style");
     auto   support_type = m_config->opt_enum<SupportType>("support_type");
@@ -3260,7 +3251,6 @@ void TabPrint::clear_pages()
 
     m_recommended_thin_wall_thickness_description_line = nullptr;
     m_top_bottom_shell_thickness_explanation = nullptr;
-    m_ping_raft_top_layers_hint = nullptr;
 }
 
 //BBS: GUI refactor

@@ -266,7 +266,9 @@ struct SupportParameters {
             this->raft_angle_1st_layer  = this->interface_angle;
             this->raft_angle_base       = this->base_angle;
             this->raft_angle_interface  = this->interface_angle;
-            if ((slicing_params.interface_raft_layers & 1) == 0)
+            // PING(c-1226-RAFT-01)：底 2 層以上、頂面只有 1 層是自己填頂面層數才會出現的組合。那一層只有接觸層，
+            // 編號從 1 起算（見 generate_support_layers 的 this_layer_contacts_only），所以也要多轉 90°，本體坐的那層方向才會跟其他層數一致。
+            if ((slicing_params.interface_raft_layers & 1) == 0 || slicing_params.interface_raft_layers == 1)
                 // Allign the 1st raft interface layer so that the object 1st layer is hatched perpendicularly to the raft contact interface.
                 this->raft_angle_interface += float(0.5 * M_PI);
         } else if (slicing_params.base_raft_layers == 1 || slicing_params.interface_raft_layers > 1) {
