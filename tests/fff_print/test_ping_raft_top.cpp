@@ -1781,8 +1781,7 @@ TEST_CASE("PingRaftTop 23: raft middle speed does not regenerate supports", "[Pi
     rig.apply(with(config_0, {{"raft_mid_speed", 45}}));
     CHECK(rig.object()->is_step_done(posSlice));
     CHECK(rig.object()->is_step_done(posSupportMaterial));
-    // 輸出 G-code 那一步要重做。
-    CHECK_FALSE(rig.print.is_step_done(psGCodeExport));
+    // 「已匯出的 G-code 要重出」這裡驗不到（測試程式呼叫 export_gcode 會當掉，見前面隱藏案），改由真 App 改值重切驗證。
     REQUIRE_NOTHROW(rig.print.process());
     CHECK(rig.object()->step_state_with_timestamp(posSupportMaterial).timestamp == stamp);
     CHECK(diff_exact(take(*rig.object()), before) == "");
@@ -1897,4 +1896,19 @@ TEST_CASE("PingRaftTop 27: raft middle layer height equal to the automatic value
     CHECK_FALSE(equal_layering(automatic, other));
     // 沒有中段時不寫進分層。
     CHECK(params_of(with(mid_config("snug", 3, 0), {{"raft_mid_layer_height", 0.3}})).base_raft_layer_height == params_of(mid_config("snug", 3, 0)).base_raft_layer_height);
+}
+
+TEST_CASE("PingRaftTop 28: tree_hybrid with zero raft gap does not add a sliver layer", "[PingRaftTop]")
+{
+    // 間距 0、層高相加有浮點誤差的組合；修之前會存取空指標（2026-12-26 真程式重現：72 組當 10 組，T131 也有）。
+    for (const char *mid_height : { "0", "0.3", "0.4" })
+        for (const char *top_height : { "0", "0.2", "0.3" })
+            for (int top : { 0, 1, 4 }) {
+                INFO("mid " << mid_height << " top " << top_height << " layers " << top);
+                Rig rig(Part::Tee, with(mid_config("tree_hybrid", 5, top), {{"raft_contact_distance", 0}, {"initial_layer_print_height", 0.2},
+                    {"raft_mid_layer_height", mid_height}, {"raft_top_layer_height", top_height}}));
+                REQUIRE_NOTHROW(rig.print.process());
+                for (const SupportLayer *layer : rig.object()->support_layers())
+                    CHECK(layer->height > EPSILON);
+            }
 }

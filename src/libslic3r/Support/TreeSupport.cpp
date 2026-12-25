@@ -1157,8 +1157,10 @@ void TreeSupport::create_tree_support_layers()
 
         // Layers between the raft contacts and bottom of the object.
         double dist_to_go = m_slicing_params.object_print_z_min - raft_print_z;
-        auto nsteps = int(ceil(dist_to_go / m_slicing_params.max_suport_layer_height));
-        double height = dist_to_go / nsteps;
+        // PING(c-1226-RAFT-01)：間距 0 時，逐層相加跟切片參數的乘法會差一個浮點誤差（1e-16），原本會多建一層極薄的層、
+        // 後面被刪掉後 m_raft_layers 對不上而存取空指標（填中段／頂面層高後很容易遇到）。門檻跟 TreeSupportCommon.hpp 一致。
+        auto nsteps = dist_to_go > EPSILON ? int(ceil(dist_to_go / m_slicing_params.max_suport_layer_height)) : 0;
+        double height = nsteps > 0 ? dist_to_go / nsteps : 0.;
         for (int i = 0; i < nsteps; ++i) {
             raft_print_z += height;
             raft_slice_z = raft_print_z - height / 2;
