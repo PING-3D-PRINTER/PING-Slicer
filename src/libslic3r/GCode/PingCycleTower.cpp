@@ -461,6 +461,15 @@ SplitPlan Tower::split_plan(const std::vector<unsigned int>& layer_extruders) co
         std::vector<int>& rings = own[(unsigned int) owner];
         rings.insert(rings.end(), m_split_roles[i].second.begin(), m_split_roles[i].second.end());
     }
+    // ④ 排圈位（R12-10，Eric 2026-12-25）：上面只決定每色洗幾圈；位置由最深色起、從最內圈往外緊接著排，
+    //    最淺色因此連續佔在最外面，不會被中間色隔成內外兩段。圈數不變。
+    int next_ring = 1;
+    for (int i = n - 1; i >= 0; --i) {
+        auto it = own.find((unsigned int) m_split_roles[i].first);
+        if (it != own.end())
+            for (int& r : it->second)
+                r = next_ring++;
+    }
     if (refill_index >= 0) {
         auto it = own.find((unsigned int) m_split_roles[refill_index].first);
         if (it != own.end()) {
