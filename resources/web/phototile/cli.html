@@ -80,7 +80,8 @@
   function sizeOf(job, c) {
     const asp = c.width / c.height, r1 = v => Math.round(v * 10) / 10;
     let w = Number(job.width) || 0, h = Number(job.height) || 0;
-    if (!w && !h) w = asp >= 1 ? 150 : 100;
+    // 沒講尺寸＝3 小時內印得完的小磚（Eric 2026-12-26）：直式縮進 60×70、橫式與方形縮進 80×55；很扁的圖短邊補到 20
+    if (!w && !h) { [w, h] = asp < 1 ? [60, 70] : [80, 55]; const k = Math.max(1, 20 / Math.min(w, h, w / asp, h * asp)); w *= k; h *= k; }
     if (w && h) { if (w / h > asp) w = h * asp; else h = w / asp; }
     else if (w) h = w / asp; else w = h * asp;
     w = r1(w); h = r1(h);
