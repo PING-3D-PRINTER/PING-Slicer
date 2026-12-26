@@ -1,0 +1,53 @@
+# PING: try the macOS signing and notarization path on a tiny app instead of a full release build.
+# Runs only on claude/sign-mac-* branches. Nothing is uploaded.
+name: Sign smoke test (macOS)
+on:
+  push:
+    branches: ['claude/sign-mac-*']
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      TEAM_ID: ${{ secrets.TEAM_ID }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: |
+            tools/ping
+            scripts
+      - name: Make a tiny app
+        run: |
+          app="$RUNNER_TEMP/dmgroot/PING Smoke.app"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          echo 'int main(void){return 0;}' > "$RUNNER_TEMP/t.c"
+          clang -arch arm64 -arch x86_64 -mmacosx-version-min=10.15 "$RUNNER_TEMP/t.c" -o "$app/Contents/MacOS/smoke"
+          plist="$app/Contents/Info.plist"
+          plutil -create xml1 "$plist"
+          plutil -insert CFBundleIdentifier -string com.ping3dp.sign-smoke "$plist"
+          plutil -insert CFBundleExecutable -string smoke "$plist"
+          plutil -insert CFBundlePackageType -string APPL "$plist"
+          plutil -insert CFBundleVersion -string 1 "$plist"
+          hdiutil create -volname "PING Smoke" -srcfolder "$RUNNER_TEMP/dmgroot" -ov -format UDZO "$RUNNER_TEMP/unsigned.dmg"
+      - name: Unsigned dmg must be rejected
+        run: |
+          if bash tools/ping/sign_macos.sh verify "$RUNNER_TEMP/unsigned.dmg"; then
+            echo "::error::verify accepted an unsigned dmg"; exit 1
+          fi
+          echo "rejected as expected"
+      - name: Preflight, sign, notarize, verify
+        env:
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+          MACOS_CERTIFICATE_ID: ${{ secrets.MACOS_CERTIFICATE_ID }}
+          APPLE_DEV_ACCOUNT: ${{ secrets.APPLE_DEV_ACCOUNT }}
+          APP_PWD: ${{ secrets.APP_PWD }}
+        run: |
+          bash tools/ping/sign_macos.sh preflight
+          bash tools/ping/sign_macos.sh app "$RUNNER_TEMP/dmgroot/PING Smoke.app"
+          hdiutil create -volname "PING Smoke" -srcfolder "$RUNNER_TEMP/dmgroot" -ov -format UDZO "$RUNNER_TEMP/signed.dmg"
+          bash tools/ping/sign_macos.sh dmg "$RUNNER_TEMP/signed.dmg"
+          "$RUNNER_TEMP/dmgroot/PING Smoke.app/Contents/MacOS/smoke"
