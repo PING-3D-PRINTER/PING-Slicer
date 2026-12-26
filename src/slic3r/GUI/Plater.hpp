@@ -168,7 +168,8 @@ public:
     void update_presets(Slic3r::Preset::Type preset_type);
     // PING #119：側欄「材質」格＋加纖線材配黃銅噴嘴的提醒。after_slicing＝切完片，關掉過也再提醒一次。
     void update_ping_nozzle_material(bool after_slicing = false);
-    void select_ping_nozzle_material(bool hardened);
+    // printer_name＝按下當時的機型；真正執行前若已換機型就不做。
+    void select_ping_nozzle_material(bool hardened, const std::string &printer_name);
     //BBS
     const std::vector<BedType>& get_cur_combox_bed_types() { return m_cur_combox_bed_types; }
     void update_presets_from_to(Slic3r::Preset::Type preset_type, std::string from, std::string to);

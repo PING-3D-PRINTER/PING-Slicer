@@ -1901,7 +1901,10 @@ Sidebar::Sidebar(Plater *parent)
             // 改完會重填這個下拉，所以等下拉自己的事件跑完再做。
             const int sel = e.GetSelection();
             if (sel == 0 || sel == 1)
-                wxGetApp().CallAfter([sel]() { if (wxGetApp().plater()) wxGetApp().sidebar().select_ping_nozzle_material(sel == 1); });
+                wxGetApp().CallAfter([sel, name = wxGetApp().preset_bundle->printers.get_edited_preset().name]() {
+                    if (wxGetApp().plater())
+                        wxGetApp().sidebar().select_ping_nozzle_material(sel == 1, name);
+                });
             e.Skip();
         });
         p->combo_nozzle_mat->Bind(wxEVT_SET_FOCUS,  [this](auto& e) { p->paint_nozzle_mat(true);  e.Skip(); });
@@ -2761,7 +2764,8 @@ void Sidebar::update_ping_nozzle_material(bool after_slicing)
                                type == ntBrass           ? _L("Brass") : wxString("-");
 
     // 哪支線材會磨壞目前這顆黃銅噴嘴（取第一支）
-    p->nozzle_mat_selectable = bundle->ping_nozzle_material_selectable();
+    // 使用者在自訂機型裡自己填了別種（不鏽鋼、碳化鎢）：照實顯示、側欄不給改，要改到機型設定頁。
+    p->nozzle_mat_selectable = (type == ntBrass || type == ntHardenedSteel) && bundle->ping_nozzle_material_selectable();
     const Preset *worn_by = nullptr;
     if (p->nozzle_mat_selectable && type == ntBrass) {
         for (const std::string &name : bundle->filament_presets) {
@@ -2779,9 +2783,7 @@ void Sidebar::update_ping_nozzle_material(bool after_slicing)
     p->combo_nozzle_mat->Clear();
     p->combo_nozzle_mat->Append(_L("Brass"), {});
     p->combo_nozzle_mat->Append(_L("Hardened Steel"), {});
-    if (type != ntBrass && type != ntHardenedSteel) // 使用者在機型設定頁自己填了別種：照實顯示，不替他改
-        p->combo_nozzle_mat->Append(type_name, {});
-    p->combo_nozzle_mat->SetSelection(type == ntBrass ? 0 : type == ntHardenedSteel ? 1 : 2);
+    p->combo_nozzle_mat->SetSelection(type == ntHardenedSteel ? 1 : 0);
     p->combo_nozzle_mat->SetToolTip(type_name);
     p->combo_nozzle_mat->Show(p->nozzle_mat_selectable);
     p->label_nozzle_type->SetLabel(type_name);
@@ -2815,17 +2817,17 @@ void Sidebar::update_ping_nozzle_material(bool after_slicing)
     notify->push_notification(NotificationType::PINGNozzleWear, NotificationManager::NotificationLevel::WarningNotificationLevel,
         _u8L("This filament wears out brass nozzles") + "\n" + (boost::format(body) % fil % dia).str() + "\n",
         (boost::format(_u8L("Nozzle replaced, set to %1% hardened steel")) % dia).str(),
-        [](wxEvtHandler *) {
+        [name = printer.name](wxEvtHandler *) {
             // 這裡在畫通知的迴圈裡，改設定會動到通知清單 ⇒ 等這一格畫完再做。
-            wxGetApp().CallAfter([]() { if (wxGetApp().plater()) wxGetApp().sidebar().select_ping_nozzle_material(true); });
+            wxGetApp().CallAfter([name]() { if (wxGetApp().plater()) wxGetApp().sidebar().select_ping_nozzle_material(true, name); });
             return true;
         });
 }
 
-void Sidebar::select_ping_nozzle_material(bool hardened)
+void Sidebar::select_ping_nozzle_material(bool hardened, const std::string &printer_name)
 {
     PresetBundle *bundle = wxGetApp().preset_bundle;
-    if (bundle == nullptr || !bundle->ping_nozzle_material_selectable())
+    if (bundle == nullptr || !p->nozzle_mat_selectable || bundle->printers.get_edited_preset().name != printer_name)
         return;
     bundle->select_ping_nozzle_material(*wxGetApp().app_config, hardened ? ntHardenedSteel : ntBrass);
     if (Tab *tab = wxGetApp().get_tab(Preset::TYPE_PRINTER))
@@ -10091,6 +10093,7 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
         }
     }
 
+    const bool ping_export_only = exporting_status != ExportingStatus::NOT_EXPORTING; // PING #119：匯出沿用切好的結果，不是新切片
     exporting_status = ExportingStatus::NOT_EXPORTING;
 
 
@@ -10110,7 +10113,7 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(":finished, reload print soon");
         m_is_slicing = false;
         this->preview->reload_print(false);
-        if (evt.success())
+        if (evt.success() && !ping_export_only)
             sidebar->update_ping_nozzle_material(true); // PING #119：切完再提醒一次（不擋匯出）
         /* BBS if in publishing progress */
         if (m_is_publishing) {
@@ -16751,6 +16754,7 @@ void Plater::on_filament_count_change(size_t num_filaments)
     // only update elements in plater
     update_filament_colors_in_full_config();
     sidebar().on_filament_count_change(num_filaments);
+    sidebar().update_ping_nozzle_material(); // PING #119
     sidebar().obj_list()->update_objects_list_filament_column(num_filaments);
 
     Slic3r::GUI::PartPlateList &plate_list = get_partplate_list();
@@ -16789,6 +16793,7 @@ void Plater::on_filaments_delete(size_t num_filaments, size_t filament_id, int r
 
     // update UI
     sidebar().on_filaments_delete(filament_id);
+    sidebar().update_ping_nozzle_material(); // PING #119：刪掉的可能就是那支加纖線材
 
     // update global support filament
     static const char *keys[] = {"support_filament", "support_interface_filament"};

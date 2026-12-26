@@ -2019,6 +2019,7 @@ void PresetBundle::keep_local_ping_nozzle_material()
     const std::vector<int> values = opt->values;
     for (Preset *preset : { &selected, &printers.m_edited_preset, &printers.m_saved_preset })
         preset->config.option<ConfigOptionEnumsGenericNullable>("nozzle_type", true)->values = values;
+    printers.update_dirty(); // 載入時已依檔案的值標過，改回來要重算
 }
 
 void PresetBundle::select_ping_nozzle_material(AppConfig &config, NozzleType type)
