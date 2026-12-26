@@ -139,10 +139,12 @@ struct Rig
 
     // Print::m_isBBLPrinter 沒有初始值（平常由介面或命令列設定），Print::validate() 會讀它；
     // 不先設好的話 validate 的結果看記憶體裡剛好是什麼（2026-11-12 實測同一組設定時過時不過）。
-    Rig() { print.is_BBL_printer() = false; }
+    Rig() { print.is_BBL_printer() = false; print.set_plate_origin(Vec3d::Zero()); }
     Rig(Part part, const DynamicPrintConfig &config)
     {
         print.is_BBL_printer() = false;
+        // Print::m_origin 也沒有初始值（平常由 PartPlate 設定），樹狀支撐會讀它；不先設好會時有時無丟「Coordinate outside allowed range」（2026-12-26 實測）。
+        print.set_plate_origin(Vec3d::Zero());
         this->add_object(part, Vec3d(100., 100., 0.));
         this->apply(config);
     }
@@ -1668,4 +1670,245 @@ TEST_CASE("PingRaftTop 13: baseline, re-slicing with all five keys zero", "[Ping
             CHECK(diff(take(*rig.object()), first) == "");
         }
     }
+}
+
+// ===============================================================================================================
+// 20～27 PING(2026-12-26，牌 c-1226-RAFT-01)：筏層頂面層數（raft_top_layers）＋筏層中段 4 格（raft_mid_*）
+// ===============================================================================================================
+
+// 有中段的基底：筏層 3 層、頂面 1 層 ⇒ 貼床 1＋中段 1＋頂面 1（PING ABS＋SupABS 要的分法）。
+static DynamicPrintConfig mid_config(const char *style = "snug", int raft_layers = 3, int top_layers = 1)
+{
+    const bool tree = std::string(style) != "snug";
+    return with(base_config(), {{"raft_layers", raft_layers}, {"raft_top_layers", top_layers},
+        {"support_type", tree ? "tree(auto)" : "normal(auto)"}, {"support_style", style},
+        {"raft_mid_density", "0%"}, {"raft_mid_line_width", "0"}, {"raft_mid_layer_height", 0}, {"raft_mid_speed", 0}});
+}
+
+TEST_CASE("PingRaftTop 20: one formula splits the raft layers", "[PingRaftTop]")
+{
+    for (int n = -1; n <= 100; ++ n)
+        for (int t : { -3, 0 }) {
+            // 0（與負數）＝原本的公式：頂面 (n+1)/2、其餘是底。
+            const PingRaftSplit s = PingRaftSplit::create(n, t);
+            const size_t        m = size_t(std::max(n, 0));
+            CHECK(s.top  == (m + 1) / 2);
+            CHECK(s.base == m - (m + 1) / 2);
+        }
+    for (int n = 2; n <= 10; ++ n)
+        for (int t = 1; t <= 12; ++ t) {
+            const PingRaftSplit s = PingRaftSplit::create(n, t);
+            CHECK(s.top  == size_t(std::min(t, n - 1)));
+            CHECK(s.base == size_t(n) - s.top);
+            CHECK(s.base >= 1);
+            CHECK(s.mid() == s.base - 1);
+        }
+    // 1 層、0 層不看頂面層數。
+    for (int t : { 0, 1, 5 }) {
+        CHECK(PingRaftSplit::create(1, t).top  == 1);
+        CHECK(PingRaftSplit::create(1, t).base == 0);
+        CHECK(PingRaftSplit::create(1, t).mid() == 0);
+        CHECK(PingRaftSplit::create(0, t).top  == 0);
+        CHECK(PingRaftSplit::create(0, t).base == 0);
+    }
+}
+
+TEST_CASE("PingRaftTop 21: raft top layers decide which layers use the interface role", "[PingRaftTop]")
+{
+    for (const char *style : { "snug", "organic", "tree_hybrid" })
+        for (int n = 2; n <= 6; ++ n)
+            for (int t : { 0, 1, 2, 9 })
+                DYNAMIC_SECTION("style=" << style << " raft_layers=" << n << " raft_top_layers=" << t)
+                {
+                    Rig rig(Part::Cube, mid_config(style, n, t));
+                    REQUIRE_NOTHROW(rig.print.process());
+                    const Snapshot      snapshot = take(*rig.object());
+                    const PingRaftSplit split    = PingRaftSplit::create(n, t);
+                    REQUIRE(snapshot.support.size() >= size_t(n));
+                    // 方塊沒有支撐柱：貼床層以上，底座層全是「支撐」、頂面層全是「支撐介面」。
+                    for (size_t i = 1; i < size_t(n); ++ i) {
+                        const ExtrusionRole expected = i < split.base ? erSupportMaterial : erSupportMaterialInterface;
+                        CHECK(dominant_direction(snapshot.support[i].paths, expected).valid);
+                        for (const PathRec &path : snapshot.support[i].paths)
+                            CHECK(path.role == int(expected));
+                    }
+                    // 本體坐的那層照樣跟本體第一層垂直。
+                    check_raft_top_perpendicular(*rig.object(), snapshot);
+                }
+}
+
+static void scenario_mid_change(const char *style, Items change, bool expect_reslice)
+{
+    const DynamicPrintConfig config_0 = mid_config(style);
+    const DynamicPrintConfig config_1 = with(config_0, change);
+    Rig rig(Part::Tee, config_0);
+    rig.print.process();
+    const Snapshot before = take(*rig.object());
+    rig.apply(config_1);
+    {
+        const StringObjectException error = rig.print.validate();
+        INFO("validate: " << error.string);
+        CHECK(error.string.empty());
+    }
+    CHECK_FALSE(rig.object()->is_step_done(posSupportMaterial));
+    CHECK(rig.object()->is_step_done(posSlice) == ! expect_reslice);
+    REQUIRE_NOTHROW(rig.print.process());
+    const Snapshot fresh = fresh_slice(Part::Tee, config_1);
+    CHECK(diff(take(*rig.object()), fresh) == "");
+    CHECK(diff_unordered(before, fresh) != "");
+    rig.apply(config_0);
+    REQUIRE_NOTHROW(rig.print.process());
+    CHECK(diff(take(*rig.object()), before) == "");
+}
+
+TEST_CASE("PingRaftTop 22: raft top layers and raft middle keys, re-apply equals a fresh slice", "[PingRaftTop]")
+{
+    for (const char *style : { "snug", "organic", "tree_hybrid" }) {
+        DYNAMIC_SECTION(style << ": raft_top_layers 1 -> 2") { scenario_mid_change(style, {{"raft_top_layers", 2}}, true); }
+        DYNAMIC_SECTION(style << ": raft_mid_layer_height 0 -> 0.3") { scenario_mid_change(style, {{"raft_mid_layer_height", 0.3}}, true); }
+        DYNAMIC_SECTION(style << ": raft_mid_density 0 -> 80%") { scenario_mid_change(style, {{"raft_mid_density", "80%"}}, false); }
+        DYNAMIC_SECTION(style << ": raft_mid_line_width 0 -> 0.8") { scenario_mid_change(style, {{"raft_mid_line_width", "0.8"}}, false); }
+    }
+}
+
+TEST_CASE("PingRaftTop 23: raft middle speed does not regenerate supports", "[PingRaftTop]")
+{
+    const DynamicPrintConfig config_0 = mid_config();
+    Rig rig(Part::Tee, config_0);
+    rig.print.process();
+    const Snapshot before = take(*rig.object());
+    const PrintStateBase::TimeStamp stamp = rig.object()->step_state_with_timestamp(posSupportMaterial).timestamp;
+    rig.apply(with(config_0, {{"raft_mid_speed", 45}}));
+    CHECK(rig.object()->is_step_done(posSlice));
+    CHECK(rig.object()->is_step_done(posSupportMaterial));
+    // 「已匯出的 G-code 要重出」這裡驗不到（測試程式呼叫 export_gcode 會當掉，見前面隱藏案），改由真 App 改值重切驗證。
+    REQUIRE_NOTHROW(rig.print.process());
+    CHECK(rig.object()->step_state_with_timestamp(posSupportMaterial).timestamp == stamp);
+    CHECK(diff_exact(take(*rig.object()), before) == "");
+}
+
+TEST_CASE("PingRaftTop 24: raft middle keys are ignored when the raft has no middle layers", "[PingRaftTop]")
+{
+    const Items mid_all = {{"raft_mid_density", "80%"}, {"raft_mid_line_width", "0.8"}, {"raft_mid_layer_height", 0.3}, {"raft_mid_speed", 45}};
+    for (const char *style : { "snug", "organic", "tree_hybrid" }) {
+        // 筏層 3 層自動分配＝貼床 1＋頂面 2；筏層 2 層、1 層也沒有中段。
+        for (int n : { 0, 1, 2, 3 })
+            DYNAMIC_SECTION(style << " raft_layers=" << n)
+            {
+                const DynamicPrintConfig config_0 = mid_config(style, n, 0);
+                CHECK(diff(fresh_slice(Part::Tee, with(config_0, mid_all)), fresh_slice(Part::Tee, config_0)) == "");
+            }
+        DYNAMIC_SECTION(style << " a one layer raft ignores raft_top_layers too")
+        {
+            CHECK(diff(fresh_slice(Part::Tee, mid_config(style, 1, 3)), fresh_slice(Part::Tee, mid_config(style, 1, 0))) == "");
+        }
+    }
+}
+
+TEST_CASE("PingRaftTop 25: raft middle uses its own flow and turns 90 degrees on every layer", "[PingRaftTop]")
+{
+    const DynamicPrintConfig keys = with(DynamicPrintConfig(), {{"raft_mid_density", "80%"}, {"raft_mid_line_width", "0.8"}, {"raft_mid_layer_height", 0.4}});
+    for (const char *style : { "snug", "organic", "tree_hybrid" })
+        for (const char *pattern : { "monotonicline", "concentric" })
+            for (int n = 3; n <= 6; ++ n)
+                for (int t = 1; t < n - 1; ++ t)
+                    DYNAMIC_SECTION(style << " " << pattern << " raft_layers=" << n << " raft_top_layers=" << t)
+                    {
+                        // concentric＝讀不到本體底面方向，走垂直沒生效的那一套角度。
+                        DynamicPrintConfig config = with(mid_config(style, n, t), {{"bottom_surface_pattern", pattern}});
+                        config.apply(keys);
+                        Rig rig(Part::Cube, config);
+                        REQUIRE_NOTHROW(rig.print.process());
+                        const Snapshot snapshot = take(*rig.object());
+                        const size_t   base     = PingRaftSplit::create(n, t).base;
+                        REQUIRE(snapshot.support.size() >= size_t(n));
+                        auto direction_of = [&](size_t i) {
+                            return dominant_direction(snapshot.support[i].paths, i < base ? erSupportMaterial : erSupportMaterialInterface);
+                        };
+                        // 頂面各層之間也要垂直（含只有 1 層頂面、頂面 3 層以上這些新組合；hybrid 讀不到方向時頂面每層同向，是現行行為）。
+                        if (std::string(style) != "tree_hybrid" || std::string(pattern) != "concentric")
+                            for (size_t i = base; i + 1 < size_t(n); ++ i)
+                                CHECK(angle_between(direction_of(i), direction_of(i + 1)) == Catch::Approx(90.).margin(1.));
+                        for (size_t i = 1; i < base; ++ i) {
+                            CHECK(snapshot.support[i].height == Catch::Approx(0.4).margin(1e-6));
+                            for (const PathRec &path : snapshot.support[i].paths) {
+                                CHECK(path.width  == Catch::Approx(0.8f).margin(1e-4));
+                                CHECK(path.height == Catch::Approx(0.4f).margin(1e-4));
+                            }
+                            // 跟上面那層（中段或頂面最下面那層）垂直。
+                            const Direction here = direction_of(i), above = direction_of(i + 1);
+                            INFO("layer " << i << ": " << describe(here) << ", above: " << describe(above));
+                            REQUIRE(here.valid);
+                            REQUIRE(above.valid);
+                            CHECK(angle_between(here, above) == Catch::Approx(90.).margin(1.));
+                        }
+                    }
+}
+
+TEST_CASE("PingRaftTop 26: validate checks the raft middle keys", "[PingRaftTop]")
+{
+    auto error_of = [](Items change, int raft_layers = 3, int top_layers = 1) {
+        Rig rig(Part::Tee, with(mid_config("snug", raft_layers, top_layers), change));
+        return rig.print.validate();
+    };
+    SECTION("valid values pass") {
+        CHECK(error_of({{"raft_mid_density", "80%"}, {"raft_mid_line_width", "0.8"}, {"raft_mid_layer_height", 0.4}}).string == "");
+    }
+    SECTION("density out of range") {
+        const StringObjectException e = error_of({{"raft_mid_density", "150%"}});
+        CHECK_THAT(e.string, Catch::Matchers::ContainsSubstring("Raft middle density must be between 0 and 100%"));
+        CHECK(e.opt_key == "raft_mid_density");
+    }
+    SECTION("layer height out of range") {
+        const StringObjectException e = error_of({{"raft_mid_layer_height", 0.55}, {"raft_mid_line_width", "0.8"}});
+        CHECK_THAT(e.string, Catch::Matchers::ContainsSubstring("Raft middle layer height is out of the printable range"));
+        CHECK(e.opt_key == "raft_mid_layer_height");
+    }
+    SECTION("line width too large") {
+        const StringObjectException e = error_of({{"raft_mid_line_width", "5"}});
+        CHECK_THAT(e.string, Catch::Matchers::ContainsSubstring("Raft middle line width is too large"));
+        CHECK(e.opt_key == "raft_mid_line_width");
+    }
+    SECTION("line width not larger than the layer height") {
+        const StringObjectException e = error_of({{"raft_mid_line_width", "0.4"}});
+        CHECK_THAT(e.string, Catch::Matchers::ContainsSubstring("Raft middle line width must be larger"));
+        CHECK(e.opt_key == "raft_mid_line_width");
+    }
+    SECTION("nothing is checked without middle layers") {
+        CHECK(error_of({{"raft_mid_density", "150%"}, {"raft_mid_line_width", "5"}, {"raft_mid_layer_height", 2}}, 3, 0).string.find("Raft middle") == std::string::npos);
+        CHECK(error_of({{"raft_mid_density", "150%"}, {"raft_mid_line_width", "5"}, {"raft_mid_layer_height", 2}}, 1, 1).string.find("Raft middle") == std::string::npos);
+    }
+}
+
+TEST_CASE("PingRaftTop 27: raft middle layer height equal to the automatic value keeps the same layering", "[PingRaftTop]")
+{
+    const std::vector<unsigned int> extruders { 1 };
+    auto params_of = [&extruders](const DynamicPrintConfig &config) {
+        Rig rig(Part::Tee, config);
+        return SlicingParameters::create_from_config(rig.print.config(), rig.print.objects().front()->config(), 11., extruders, Vec3d(1., 1., 1.));
+    };
+    const SlicingParameters automatic = params_of(mid_config());
+    CHECK(automatic.base_raft_layers == 2);
+    CHECK(automatic.interface_raft_layers == 1);
+    CHECK(equal_layering(automatic, params_of(with(mid_config(), {{"raft_mid_layer_height", 0.45}}))));
+    const SlicingParameters other = params_of(with(mid_config(), {{"raft_mid_layer_height", 0.3}}));
+    CHECK(other.base_raft_layer_height == Catch::Approx(0.3));
+    CHECK_FALSE(equal_layering(automatic, other));
+    // 沒有中段時不寫進分層。
+    CHECK(params_of(with(mid_config("snug", 3, 0), {{"raft_mid_layer_height", 0.3}})).base_raft_layer_height == params_of(mid_config("snug", 3, 0)).base_raft_layer_height);
+}
+
+TEST_CASE("PingRaftTop 28: tree_hybrid with zero raft gap does not add a sliver layer", "[PingRaftTop]")
+{
+    // 間距 0、層高相加有浮點誤差的組合；修之前會存取空指標（2026-12-26 真程式重現：72 組當 10 組，T131 也有）。
+    for (const char *mid_height : { "0", "0.3", "0.4" })
+        for (const char *top_height : { "0", "0.2", "0.3" })
+            for (int top : { 0, 1, 4 }) {
+                INFO("mid " << mid_height << " top " << top_height << " layers " << top);
+                Rig rig(Part::Tee, with(mid_config("tree_hybrid", 5, top), {{"raft_contact_distance", 0}, {"initial_layer_print_height", 0.2},
+                    {"raft_mid_layer_height", mid_height}, {"raft_top_layer_height", top_height}}));
+                REQUIRE_NOTHROW(rig.print.process());
+                for (const SupportLayer *layer : rig.object()->support_layers())
+                    CHECK(layer->height > EPSILON);
+            }
 }

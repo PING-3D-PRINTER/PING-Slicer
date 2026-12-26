@@ -1426,6 +1426,11 @@ StringObjectException Print::validate(StringObjectException *warning, Polygons* 
                     slicing_params0.gap_support_object != slicing_params.gap_support_object)
                     return {L("The prime tower is only supported for multiple objects if they are printed with the same support_top_z_distance."), object};
 #endif
+                // PING(c-1226-RAFT-01)：總層數相同、但頂面層數或中段層高不同，原本只會說「層高要一樣」，看不出是哪一格。
+                if (slicing_params.interface_raft_layers != slicing_params0.interface_raft_layers)
+                    return {L("The prime tower requires that all objects have the same number of raft top layers."), object, "raft_top_layers"};
+                if (slicing_params.base_raft_layers >= 2 && slicing_params.base_raft_layer_height != slicing_params0.base_raft_layer_height)
+                    return {L("The prime tower requires that all objects have the same raft middle layer height."), object, "raft_mid_layer_height"};
                 if (!equal_layering(slicing_params, slicing_params0))
                     return  { L("The prime tower requires that all objects are sliced with the same layer heights."), object };
                 if (has_custom_layering) {
@@ -1637,6 +1642,26 @@ StringObjectException Print::validate(StringObjectException *warning, Polygons* 
                     if (raft_top.width <= raft_top.height)
                         return {L("Raft top line width must be larger than the raft top layer height. "
                                   "Please set both the raft top line width and the raft top layer height."), object, "raft_top_line_width"};
+                }
+            }
+            // PING(2026-12-26 Eric 裁，牌 c-1226-RAFT-01)：筏層中段。檢查方式同上面的頂面，噴嘴取支撐那支料的；沒有中段時四格不作用、不查。
+            {
+                const PingRaftMidSettings raft_mid = PingRaftMidSettings::create(m_config, object->config());
+                if (raft_mid.active && (object->config().raft_mid_density.value < 0. || object->config().raft_mid_density.value > 100.))
+                    return {L("Raft middle density must be between 0 and 100%."), object, "raft_mid_density"};
+                if (raft_mid.active && raft_mid.custom_flow) {
+                    const size_t idx                 = size_t(object->config().support_filament.value - 1);
+                    const double min_cfg             = m_config.min_layer_height.get_at(idx);
+                    const double max_cfg             = m_config.max_layer_height.get_at(idx);
+                    const double min_layer_height    = (min_cfg == 0.) ? 0.07 : std::max(0.01, min_cfg);
+                    const double max_layer_height    = std::max(min_layer_height, (max_cfg == 0.) ? 0.75 * raft_mid.nozzle_diameter : max_cfg);
+                    if (raft_mid.height < min_layer_height - EPSILON || raft_mid.height > max_layer_height + EPSILON)
+                        return {L("Raft middle layer height is out of the printable range of the support nozzle."), object, "raft_mid_layer_height"};
+                    if (raft_mid.width > MAX_LINE_WIDTH_MULTIPLIER * raft_mid.nozzle_diameter)
+                        return {L("Raft middle line width is too large."), object, "raft_mid_line_width"};
+                    if (raft_mid.width <= raft_mid.height)
+                        return {L("Raft middle line width must be larger than the raft middle layer height. "
+                                  "Please set both the raft middle line width and the raft middle layer height."), object, "raft_mid_line_width"};
                 }
             }
             // PING(2026-11-12 Eric 裁，牌 c-1112-RAFT-04)：筏層第一層線寬（有筏層而且有填才查）。跟現有線寬規則同一套上限，且要大於首層層高。

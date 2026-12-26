@@ -98,7 +98,9 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
                     // PING(c-1111-RAFT-02)：筏層頂面獨立設定，讓一盤可以擺好幾片不同設定的試片
                     {"raft_top_density","",33},{"raft_top_line_width","",34},{"raft_top_layer_height","",35},{"raft_top_speed","",36},
                     // PING(c-1112-RAFT-04)：垂直固定生效、拿掉；筏層首層 3 格
-                    {"raft_bottom_line_width","",37},{"raft_bottom_density","",38},{"raft_bottom_speed","",39}
+                    {"raft_bottom_line_width","",37},{"raft_bottom_density","",38},{"raft_bottom_speed","",39},
+                    // PING(c-1226-RAFT-01)：筏層頂面層數＋中段 4 格
+                    {"raft_top_layers","",40},{"raft_mid_density","",41},{"raft_mid_line_width","",42},{"raft_mid_layer_height","",43},{"raft_mid_speed","",44}
                             }},
     { L("Speed"), {{"support_speed", "",12}, {"support_interface_speed", "",13}
                     }}

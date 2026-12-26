@@ -1518,6 +1518,27 @@ void generate_support_toolpaths(
                 // Trees may cut through the raft layers down to a print bed.
                 Flow flow(float(support_params.support_material_flow.width()), float(raft_layer.height), support_params.support_material_flow.nozzle_diameter());
                 assert(!raft_layer.bridging);
+                if (support_layer_id < slicing_params.base_raft_layers && support_params.ping_raft_mid.custom_flow) {
+                    // PING(2026-12-26 Eric 裁，牌 c-1226-RAFT-01)：筏層中段走新算法。範圍跟現行相同（筏層本身＋支撐柱腳，整塊一起鋪），
+                    // 換掉的只有流量、線距與方向；直線圖樣的選法沿用現行（鋪滿用 ipRectilinear，疏的用 ipSupportBase）。
+                    // organic 穿過筏層的樹幹在下面另外畫，留用原本的 flow。
+                    if (! to_infill_polygons.empty()) {
+                        const Flow  mid_flow    = support_params.ping_raft_mid_flow(raft_layer.height);
+                        const float mid_density = float(support_params.ping_raft_mid.density);
+                        std::unique_ptr<Fill> filler_mid(Fill::new_from_type(mid_density > 0.95f ? ipRectilinear : ipSupportBase));
+                        filler_mid->set_bounding_box(bbox_object);
+                        // 頂面最下面那層的 interface_id 是 0；頂面只有 1 層時那層只有接觸層，編號是 1（見 generate_support_layers）。
+                        filler_mid->angle   = support_params.ping_raft_mid_angle(support_layer_id, slicing_params, support_params.raft_interface_angle(slicing_params.interface_raft_layers == 1 ? 1 : 0));
+                        filler_mid->spacing = mid_flow.spacing();
+                        filler_mid->link_max_length = coord_t(scale_(filler_mid->spacing * link_max_length_factor / mid_density));
+                        fill_expolygons_with_sheath_generate_paths(
+                            support_layer.support_fills.entities,
+                            tree_polygons.empty() ? to_infill_polygons : diff(to_infill_polygons, tree_polygons),
+                            filler_mid.get(), mid_density,
+                            ExtrusionRole::erSupportMaterial, mid_flow,
+                            support_params, support_params.with_sheath, false);
+                    }
+                } else
                 if (! to_infill_polygons.empty()) {
                     Fill *filler = filler_support.get();
                     filler->angle = support_params.raft_angle_base;

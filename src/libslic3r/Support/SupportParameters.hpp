@@ -74,6 +74,55 @@ struct PingRaftTopSettings
     }
 };
 
+// PING(2026-12-26 Eric 裁，牌 c-1226-RAFT-01)：筏層中段（貼床那層以上、頂面以下）獨立設定的補值算法。
+// 三套支撐路徑與切片前檢查（Print::validate）都呼叫它。寫法跟上面的 PingRaftTopSettings 一致，差別＝中段是用「支撐」那支料印的。
+struct PingRaftMidSettings
+{
+    // 有沒有中段（貼床以外的底座層至少一層）。沒有中段時四格都不作用。
+    bool   active          { false };
+    // 密度／線寬／層高任一格有填 ⇒ 中段走新算法。只填速度不算（速度在 GCode.cpp 套）。
+    bool   custom_flow     { false };
+    // 支撐那支料的噴嘴口徑。
+    double nozzle_diameter { 0. };
+    // 補值後的線寬：有填用填的（% 是噴嘴口徑的幾成），沒填用支撐線寬（跟現行支撐流量同一個來源）。
+    double width           { 0. };
+    // 補值後的層高：有填用填的，沒填用自動值 max(層高, 0.75 × 噴嘴)（跟 Slicing.cpp 同一條式子）。
+    double height          { 0. };
+    // 鋪滿線距＝線寬 − 層高 × (1 − π/4)。≤ 0 代表這組線寬與層高印不出來。
+    double spacing         { 0. };
+    // 密度 0～1：有填用填的，沒填由「主體圖案線距」換算（線心距＝主體圖案線距＋鋪滿線距）。
+    double density         { 1. };
+
+    static PingRaftMidSettings create(const PrintConfig &print_config, const PrintObjectConfig &object_config)
+    {
+        PingRaftMidSettings s;
+        s.active = PingRaftSplit::create(object_config.raft_layers.value, object_config.raft_top_layers.value).mid() > 0;
+        if (! s.active)
+            return s;
+        const bool density_set = object_config.raft_mid_density.value > 0.;
+        const bool width_set   = object_config.raft_mid_line_width.value > 0.;
+        const bool height_set  = object_config.raft_mid_layer_height.value > 0.;
+        s.custom_flow = density_set || width_set || height_set;
+        // support_filament == 0（不換料）時 get_at(size_t(-1)) 會回第 0 支噴嘴，跟現行流量的取法一致。
+        s.nozzle_diameter = print_config.nozzle_diameter.get_at(object_config.support_filament.value - 1);
+        if (width_set)
+            s.width = object_config.raft_mid_line_width.get_abs_value(s.nozzle_diameter);
+        else {
+            const ConfigOptionFloatOrPercent &w = object_config.support_line_width.value > 0. ? object_config.support_line_width : object_config.line_width;
+            s.width = (! w.percent && w.value <= 0.) ?
+                double(Flow::auto_extrusion_width(frSupportMaterial, float(s.nozzle_diameter))) :
+                w.get_abs_value(s.nozzle_diameter);
+        }
+        s.height  = height_set ? object_config.raft_mid_layer_height.value : std::max(object_config.layer_height.value, 0.75 * s.nozzle_diameter);
+        s.spacing = s.width - s.height * (1. - 0.25 * PI);
+        if (density_set)
+            s.density = std::min(1., object_config.raft_mid_density.value * 0.01);
+        else
+            s.density = s.spacing > 0. ? std::min(1., s.spacing / (object_config.support_base_pattern_spacing.value + s.spacing)) : 1.;
+        return s;
+    }
+};
+
 struct SupportParameters {
     SupportParameters() = delete;
     SupportParameters(const PrintObject& object)
@@ -211,19 +260,25 @@ struct SupportParameters {
         this->raft_angle_base       = 0.f;
         this->raft_angle_interface  = 0.f;
         if (slicing_params.base_raft_layers > 1) {
-            assert(slicing_params.raft_layers() >= 4);
+            // PING(c-1226-RAFT-01)：頂面層數可以自己填，3 層也可能是底 2＋頂 1（原本自動分配時底 2 以上一定是 4 層以上）。
+            assert(slicing_params.raft_layers() >= 3);
             // There are all raft layer types (1st layer, base, interface & contact layers) available.
             this->raft_angle_1st_layer  = this->interface_angle;
             this->raft_angle_base       = this->base_angle;
             this->raft_angle_interface  = this->interface_angle;
-            if ((slicing_params.interface_raft_layers & 1) == 0)
+            // PING(c-1226-RAFT-01)：底 2 層以上、頂面只有 1 層是自己填頂面層數才會出現的組合。那一層只有接觸層，
+            // 編號從 1 起算（見 generate_support_layers 的 this_layer_contacts_only），所以也要多轉 90°，本體坐的那層方向才會跟其他層數一致。
+            if ((slicing_params.interface_raft_layers & 1) == 0 || slicing_params.interface_raft_layers == 1)
                 // Allign the 1st raft interface layer so that the object 1st layer is hatched perpendicularly to the raft contact interface.
                 this->raft_angle_interface += float(0.5 * M_PI);
         } else if (slicing_params.base_raft_layers == 1 || slicing_params.interface_raft_layers > 1) {
-            assert(slicing_params.raft_layers() == 2 || slicing_params.raft_layers() == 3);
             // 1st layer, interface & contact layers available.
             this->raft_angle_1st_layer  = this->base_angle;
             this->raft_angle_interface  = this->interface_angle + 0.5 * M_PI;
+            // PING(c-1226-RAFT-01)：底 1＋頂 3 層以上只有自己填頂面層數才會出現。照上面那一支的規則，
+            // 頂面層數是奇數時不多轉 90°，本體坐的那層方向才會跟其他層數一致。2、3 層的舊組合算出來不變。
+            if (slicing_params.interface_raft_layers >= 3 && (slicing_params.interface_raft_layers & 1) == 1)
+                this->raft_angle_interface = this->interface_angle;
         } else if (slicing_params.interface_raft_layers == 1) {
             // Only the contact raft layer is non-empty, which will be printed as the 1st layer.
             assert(slicing_params.base_raft_layers == 0);
@@ -269,6 +324,9 @@ struct SupportParameters {
         // 填了密度或垂直生效 ⇒ 頂面用直線圖樣，不再跟「支撐介面圖樣」走。直線圖樣的選法沿用現行：鋪滿用 ipRectilinear，疏的用 ipSupportBase。
         this->ping_raft_top_straight = this->ping_raft_top.density_set || this->ping_raft_top_perpendicular;
         this->ping_raft_top_fill_pattern = this->ping_raft_top_density > 0.95 ? ipRectilinear : ipSupportBase;
+
+        // PING(c-1226-RAFT-01)：筏層中段獨立設定。四格全 0 時 custom_flow＝false，產生路徑整段走現行程式。
+        this->ping_raft_mid = PingRaftMidSettings::create(print_config, object_config);
 
         support_style = object_config.support_style;
         if (support_style != smsDefault) {
@@ -387,6 +445,21 @@ struct SupportParameters {
     // 走新算法時某一層頂面的流量：線寬用補值後的、層高用這一層實際的層高、噴嘴用介面那支料的。
     Flow                    ping_raft_top_flow(double layer_height) const
         { return Flow(float(this->ping_raft_top.width), float(layer_height), float(this->ping_raft_top.nozzle_diameter)); }
+
+    // PING(c-1226-RAFT-01)：筏層中段獨立設定（說明見上面 PingRaftMidSettings）。
+    PingRaftMidSettings     ping_raft_mid;
+    // 中段走新算法時的流量：線寬用補值後的、層高用這一層實際的層高、噴嘴用支撐那支料的。
+    Flow                    ping_raft_mid_flow(double layer_height) const
+        { return Flow(float(this->ping_raft_mid.width), float(layer_height), float(this->ping_raft_mid.nozzle_diameter)); }
+    // 中段走新算法時的角度：從頂面最下面那層接著往下，每層轉 90°，相鄰兩層不平行。
+    // lowest_top_angle＝垂直沒生效時頂面最下面那層的角度（一般支撐與樹狀兩套算法不同，由呼叫端給）。
+    float                   ping_raft_mid_angle(size_t layer_id, const SlicingParameters &slicing_params, float lowest_top_angle) const
+    {
+        assert(layer_id > 0 && layer_id < slicing_params.base_raft_layers);
+        if (this->ping_raft_top_perpendicular)
+            return this->ping_raft_top_angle(slicing_params.raft_layers() - 1 - layer_id);
+        return lowest_top_angle + (((slicing_params.base_raft_layers - layer_id) & 1) ? float(0.5 * M_PI) : 0.f);
+    }
 		
     bool independent_layer_height = false;
     const double thresh_big_overhang = Slic3r::sqr(scale_(10));
