@@ -407,7 +407,7 @@ private:
     // PING #119：把某個系統機型預設（與由它衍生的使用者預設）的 nozzle_type 換成指定材質。
     void                        set_ping_nozzle_material(const std::string &base_name, NozzleType type);
     void                        load_ping_nozzle_materials(const AppConfig &config);
-    std::map<std::string, NozzleType> m_ping_nozzle_materials;
+    void                        keep_local_ping_nozzle_material();
 
     void                        load_config_file_config(const std::string &name_or_path, bool is_external, DynamicPrintConfig &&config, Semver file_version = Semver(), bool selected = false);
     /*ConfigSubstitutions         load_config_file_config_bundle(

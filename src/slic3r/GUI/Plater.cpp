@@ -1887,8 +1887,9 @@ Sidebar::Sidebar(Plater *parent)
             if (p->nozzle_mat_selectable)
                 p->combo_nozzle_mat->wxEvtHandler::ProcessEvent(evt);
         });
-        p->label_nozzle_mat_title = new Label(p->panel_nozzle_mat, _L("Nozzle material"), LB_PROPAGATE_MOUSE_EVENT);
+        p->label_nozzle_mat_title = new Label(p->panel_nozzle_mat, _L("Nozzle material"), LB_PROPAGATE_MOUSE_EVENT | wxST_ELLIPSIZE_END | wxALIGN_CENTRE_HORIZONTAL);
         p->label_nozzle_mat_title->SetFont(Label::Body_10);
+        p->label_nozzle_mat_title->SetMaxSize(FromDIP(wxSize(PING_NOZZLE_MAT_PANEL_SIZE.GetWidth() - 6, -1))); // 英文加 ⚠ 時不撐寬
 
         p->combo_nozzle_mat = new ComboBox(p->panel_nozzle_mat, wxID_ANY, wxString(""), wxDefaultPosition, wxDefaultSize, 0, nullptr, wxCB_READONLY);
         p->combo_nozzle_mat->SetBorderWidth(0);
@@ -1900,7 +1901,7 @@ Sidebar::Sidebar(Plater *parent)
             // 改完會重填這個下拉，所以等下拉自己的事件跑完再做。
             const int sel = e.GetSelection();
             if (sel == 0 || sel == 1)
-                wxGetApp().CallAfter([sel]() { wxGetApp().sidebar().select_ping_nozzle_material(sel == 1); });
+                wxGetApp().CallAfter([sel]() { if (wxGetApp().plater()) wxGetApp().sidebar().select_ping_nozzle_material(sel == 1); });
             e.Skip();
         });
         p->combo_nozzle_mat->Bind(wxEVT_SET_FOCUS,  [this](auto& e) { p->paint_nozzle_mat(true);  e.Skip(); });
@@ -2816,7 +2817,7 @@ void Sidebar::update_ping_nozzle_material(bool after_slicing)
         (boost::format(_u8L("Nozzle replaced, set to %1% hardened steel")) % dia).str(),
         [](wxEvtHandler *) {
             // 這裡在畫通知的迴圈裡，改設定會動到通知清單 ⇒ 等這一格畫完再做。
-            wxGetApp().CallAfter([]() { wxGetApp().sidebar().select_ping_nozzle_material(true); });
+            wxGetApp().CallAfter([]() { if (wxGetApp().plater()) wxGetApp().sidebar().select_ping_nozzle_material(true); });
             return true;
         });
 }
@@ -3001,6 +3002,7 @@ void Sidebar::msw_rescale()
     p->combo_nozzle_mat->Rescale();
     p->combo_nozzle_mat->SetMinSize(FromDIP(wxSize(PING_NOZZLE_MAT_PANEL_SIZE.GetWidth() - 4, 26)));
     p->combo_nozzle_mat->SetMaxSize(FromDIP(wxSize(PING_NOZZLE_MAT_PANEL_SIZE.GetWidth() - 4, 26)));
+    p->label_nozzle_mat_title->SetMaxSize(FromDIP(wxSize(PING_NOZZLE_MAT_PANEL_SIZE.GetWidth() - 6, -1)));
     p->label_nozzle_type->SetMinSize(FromDIP(wxSize(PING_NOZZLE_MAT_PANEL_SIZE.GetWidth() - 8, 26)));
     p->label_nozzle_type->SetMaxSize(FromDIP(wxSize(PING_NOZZLE_MAT_PANEL_SIZE.GetWidth() - 8, 26)));
 

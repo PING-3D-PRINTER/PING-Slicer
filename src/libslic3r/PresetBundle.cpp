@@ -327,7 +327,6 @@ PresetBundle& PresetBundle::operator=(const PresetBundle &rhs)
     vendors             = rhs.vendors;
     obsolete_presets    = rhs.obsolete_presets;
     m_errors    = rhs.m_errors;
-    m_ping_nozzle_materials = rhs.m_ping_nozzle_materials;
 
     // Adjust Preset::vendor pointers to point to the copied vendors map.
     prints       .update_vendor_ptrs_after_copy(this->vendors);
@@ -1981,6 +1980,9 @@ void PresetBundle::set_ping_nozzle_material(const std::string &base_name, Nozzle
         auto *opt = preset.config.option<ConfigOptionEnumsGenericNullable>("nozzle_type", true);
         if (opt->values.empty())
             opt->values.resize(1);
+        // 使用者在自訂機型裡自己填了別種（不鏽鋼、碳化鎢）：不替他改。
+        if (opt->values.front() != ntBrass && opt->values.front() != ntHardenedSteel && opt->values.front() != ntUndefine)
+            return;
         std::fill(opt->values.begin(), opt->values.end(), int(type));
     };
     // 三份一起換：存檔版、編輯中、比對用的那份 ⇒ 不會被當成「使用者改過沒存」。
@@ -1992,18 +1994,31 @@ void PresetBundle::set_ping_nozzle_material(const std::string &base_name, Nozzle
 
 void PresetBundle::load_ping_nozzle_materials(const AppConfig &config)
 {
-    m_ping_nozzle_materials.clear();
     if (!config.has_section(PING_NOZZLE_MATERIAL_SECTION))
         return;
     for (const auto &[base_name, value] : config.get_section(PING_NOZZLE_MATERIAL_SECTION)) {
         // 只認這兩個值；手改壞的內容當作沒選過＝照機型檔。
         if (value == NozzleTypeEumnToStr[ntHardenedSteel])
-            m_ping_nozzle_materials[base_name] = ntHardenedSteel;
+            set_ping_nozzle_material(base_name, ntHardenedSteel);
         else if (value == NozzleTypeEumnToStr[ntBrass])
-            m_ping_nozzle_materials[base_name] = ntBrass;
+            set_ping_nozzle_material(base_name, ntBrass);
     }
-    for (const auto &[base_name, type] : m_ping_nozzle_materials)
-        set_ping_nozzle_material(base_name, type);
+}
+
+// 開專案檔之後：材質照這台電腦的（同名自訂機型照那支，其餘照系統機型；兩者都已套過記住的選擇）。
+// 從沒選過也算數＝機型檔的黃銅，所以不能只看有沒有記錄。
+void PresetBundle::keep_local_ping_nozzle_material()
+{
+    if (!ping_nozzle_material_selectable())
+        return;
+    Preset       &selected = printers.get_selected_preset();
+    const Preset *local    = selected.is_external || selected.is_project_embedded ? printers.get_preset_base(printers.get_edited_preset()) : &selected;
+    const auto   *opt      = local ? local->config.option<ConfigOptionEnumsGenericNullable>("nozzle_type") : nullptr;
+    if (opt == nullptr || opt->values.empty())
+        return;
+    const std::vector<int> values = opt->values;
+    for (Preset *preset : { &selected, &printers.m_edited_preset, &printers.m_saved_preset })
+        preset->config.option<ConfigOptionEnumsGenericNullable>("nozzle_type", true)->values = values;
 }
 
 void PresetBundle::select_ping_nozzle_material(AppConfig &config, NozzleType type)
@@ -2013,7 +2028,6 @@ void PresetBundle::select_ping_nozzle_material(AppConfig &config, NozzleType typ
         return;
     const std::string base_name = base->name;
     config.set(PING_NOZZLE_MATERIAL_SECTION, base_name, NozzleTypeEumnToStr[type]);
-    m_ping_nozzle_materials[base_name] = type;
     set_ping_nozzle_material(base_name, type);
 }
 
@@ -3845,11 +3859,7 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
     this->update_multi_material_filament_presets();
 
     // PING #119：專案檔裡的噴嘴材質不蓋掉這台電腦選過的（Eric 2026-12-26 走過的原型就是這樣）。
-    if (const Preset *base = this->printers.get_preset_base(this->printers.get_edited_preset())) {
-        const std::string base_name = base->name;
-        if (auto it = m_ping_nozzle_materials.find(base_name); it != m_ping_nozzle_materials.end())
-            set_ping_nozzle_material(base_name, it->second);
-    }
+    this->keep_local_ping_nozzle_material();
 
     // PING（c-0928-PDR-01 B 案）：三組都載入、選好之後才留快照（欄位語意見 PresetBundle.hpp）。
     this->project_opened_print   = { this->prints.get_edited_preset().name,   this->prints.get_edited_preset().config };
