@@ -327,6 +327,7 @@ PresetBundle& PresetBundle::operator=(const PresetBundle &rhs)
     vendors             = rhs.vendors;
     obsolete_presets    = rhs.obsolete_presets;
     m_errors    = rhs.m_errors;
+    m_ping_nozzle_materials = rhs.m_ping_nozzle_materials;
 
     // Adjust Preset::vendor pointers to point to the copied vendors map.
     prints       .update_vendor_ptrs_after_copy(this->vendors);
@@ -1952,6 +1953,70 @@ void PresetBundle::update_selections(AppConfig &config)
 
 }
 
+// ---- PING #119：噴嘴材質（說明見 PresetBundle.hpp） ----
+bool PresetBundle::ping_nozzle_material_selectable() const
+{
+    const Preset *base = printers.get_preset_base(printers.get_edited_preset());
+    if (base == nullptr || base->vendor == nullptr || base->vendor->id != "PING")
+        return false;
+    for (const Preset &filament : filaments.m_presets) {
+        if (!filament.is_system || filament.vendor == nullptr || filament.vendor->id != "PING")
+            continue;
+        const auto *hrc = filament.config.option<ConfigOptionInts>("required_nozzle_HRC");
+        if (hrc == nullptr || hrc->values.empty() || hrc->values.front() <= 0)
+            continue;
+        const auto *machines = filament.config.option<ConfigOptionStrings>("compatible_printers");
+        if (machines != nullptr && std::find(machines->values.begin(), machines->values.end(), base->name) != machines->values.end())
+            return true;
+    }
+    return false;
+}
+
+void PresetBundle::set_ping_nozzle_material(const std::string &base_name, NozzleType type)
+{
+    auto patch = [this, &base_name, type](Preset &preset) {
+        const Preset *base = printers.get_preset_base(preset);
+        if (base == nullptr || base->name != base_name)
+            return;
+        auto *opt = preset.config.option<ConfigOptionEnumsGenericNullable>("nozzle_type", true);
+        if (opt->values.empty())
+            opt->values.resize(1);
+        std::fill(opt->values.begin(), opt->values.end(), int(type));
+    };
+    // 三份一起換：存檔版、編輯中、比對用的那份 ⇒ 不會被當成「使用者改過沒存」。
+    for (Preset &preset : printers.m_presets)
+        patch(preset);
+    patch(printers.m_edited_preset);
+    patch(printers.m_saved_preset);
+}
+
+void PresetBundle::load_ping_nozzle_materials(const AppConfig &config)
+{
+    m_ping_nozzle_materials.clear();
+    if (!config.has_section(PING_NOZZLE_MATERIAL_SECTION))
+        return;
+    for (const auto &[base_name, value] : config.get_section(PING_NOZZLE_MATERIAL_SECTION)) {
+        // 只認這兩個值；手改壞的內容當作沒選過＝照機型檔。
+        if (value == NozzleTypeEumnToStr[ntHardenedSteel])
+            m_ping_nozzle_materials[base_name] = ntHardenedSteel;
+        else if (value == NozzleTypeEumnToStr[ntBrass])
+            m_ping_nozzle_materials[base_name] = ntBrass;
+    }
+    for (const auto &[base_name, type] : m_ping_nozzle_materials)
+        set_ping_nozzle_material(base_name, type);
+}
+
+void PresetBundle::select_ping_nozzle_material(AppConfig &config, NozzleType type)
+{
+    const Preset *base = printers.get_preset_base(printers.get_edited_preset());
+    if (base == nullptr || (type != ntBrass && type != ntHardenedSteel))
+        return;
+    const std::string base_name = base->name;
+    config.set(PING_NOZZLE_MATERIAL_SECTION, base_name, NozzleTypeEumnToStr[type]);
+    m_ping_nozzle_materials[base_name] = type;
+    set_ping_nozzle_material(base_name, type);
+}
+
 // Load selections (current print, current filaments, current printer) from config.ini
 // This is done on application start up or after updates are applied.
 void PresetBundle::load_selections(AppConfig &config, const PresetPreferences& preferred_selection/* = PresetPreferences()*/)
@@ -1959,6 +2024,8 @@ void PresetBundle::load_selections(AppConfig &config, const PresetPreferences& p
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": enter, preferred printer_model_id %1%")%preferred_selection.printer_model_id;
 	// Update visibility of presets based on application vendor / model / variant configuration.
 	this->load_installed_printers(config);
+    // PING #119：要在選定機型之前套，選定時才會把記住的噴嘴材質一起帶進編輯中的那份。
+    this->load_ping_nozzle_materials(config);
 
     // Update visibility of filament and sla material presets
     this->load_installed_filaments(config);
@@ -3776,6 +3843,13 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
 
 	this->update_compatible(PresetSelectCompatibleType::Never);
     this->update_multi_material_filament_presets();
+
+    // PING #119：專案檔裡的噴嘴材質不蓋掉這台電腦選過的（Eric 2026-12-26 走過的原型就是這樣）。
+    if (const Preset *base = this->printers.get_preset_base(this->printers.get_edited_preset())) {
+        const std::string base_name = base->name;
+        if (auto it = m_ping_nozzle_materials.find(base_name); it != m_ping_nozzle_materials.end())
+            set_ping_nozzle_material(base_name, it->second);
+    }
 
     // PING（c-0928-PDR-01 B 案）：三組都載入、選好之後才留快照（欄位語意見 PresetBundle.hpp）。
     this->project_opened_print   = { this->prints.get_edited_preset().name,   this->prints.get_edited_preset().config };

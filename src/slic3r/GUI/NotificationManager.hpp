@@ -166,6 +166,8 @@ enum class NotificationType
        ②使用者按了「開啟修補工具」之後，講「要拖哪一個檔進去」。
        給它一個專屬型別是為了可以在推新的之前把舊的關掉，連續匯入才不會疊一排。 */
     PINGStepNoSolid,
+    // PING #119：加纖線材配黃銅噴嘴的提醒（不擋切片）。專屬型別＝條件解除時可以自己收掉。
+    PINGNozzleWear,
     NotificationTypeCount
 
 };

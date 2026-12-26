@@ -221,6 +221,8 @@ wxDEFINE_EVENT(EVT_NOTICE_CHILDE_SIZE_CHANGED, SimpleEvent);
 wxDEFINE_EVENT(EVT_NOTICE_FULL_SCREEN_CHANGED, IntEvent);
 #define PRINTER_THUMBNAIL_SIZE (wxSize(40, 40)) // ORCA
 #define PRINTER_PANEL_SIZE (    wxSize(70, 60)) // ORCA
+#define PING_NOZZLE_DIA_PANEL_SIZE (wxSize(66, 60)) // PING #119：「口徑」格
+#define PING_NOZZLE_MAT_PANEL_SIZE (wxSize(84, 60)) // PING #119：「材質」格（放得下「硬化鋼」加箭頭）
 #define PRINTER_PANEL_RADIUS (6) // ORCA
 #define BTN_SYNC_SIZE (wxSize(FromDIP(96), FromDIP(98)))
 
@@ -432,7 +434,15 @@ struct Sidebar::priv
     StaticBox *     panel_nozzle_dia  = nullptr;
     Label *         label_nozzle_title= nullptr;
     ComboBox *      combo_nozzle_dia  = nullptr;
+    // PING #119（Eric 2026-12-26 選「做法 3」）：材質獨立一格。可選時顯示下拉，不可選時只顯示文字、灰底。
+    StaticBox *     panel_nozzle_mat  = nullptr;
+    Label *         label_nozzle_mat_title = nullptr;
+    ComboBox *      combo_nozzle_mat  = nullptr;
     Label *         label_nozzle_type = nullptr;
+    bool            nozzle_mat_selectable = false;
+    bool            nozzle_mat_warn       = false;
+    std::string     nozzle_wear_hint_key; // 目前這則提醒對應的「機型｜材質｜線材」；關掉後條件沒變就不再跳
+    void            paint_nozzle_mat(bool focused, bool hovered = false);
 
     // Printer - bed
     StaticBox *     panel_printer_bed = nullptr;
@@ -553,6 +563,7 @@ void Sidebar::priv::layout_printer(bool isBBL, bool isDual)
         wxBoxSizer *hsizer_printer = new wxBoxSizer(wxHORIZONTAL);
         hsizer_printer->Add(panel_printer_preset, 1, wxEXPAND, 0);
         hsizer_printer->Add(panel_nozzle_dia , 0, wxLEFT, FromDIP(4));
+        hsizer_printer->Add(panel_nozzle_mat , 0, wxLEFT, FromDIP(4)); // PING #119
         hsizer_printer->Add(panel_printer_bed, 0, wxLEFT, FromDIP(4));
         //hsizer_printer->Add(btn_sync_printer , 0, wxLEFT, FromDIP(4));
         vsizer_printer->AddSpacer(FromDIP(SidebarProps::ContentMarginV()));
@@ -596,6 +607,7 @@ void Sidebar::priv::layout_printer(bool isBBL, bool isDual)
     // NEEDFIX requires AMS check or any type of ???
     // Single nozzle & non ams
     panel_nozzle_dia->Show(!isDual && preset_bundle.get_printer_extruder_count() < 2);
+    panel_nozzle_mat->Show(!isDual && preset_bundle.get_printer_extruder_count() < 2); // PING #119
     extruder_single_sizer->Show(false);
 }
 
@@ -1811,19 +1823,19 @@ Sidebar::Sidebar(Plater *parent)
         p->panel_nozzle_dia = new StaticBox(p->m_panel_printer_content);
         p->panel_nozzle_dia->SetCornerRadius(FromDIP(PRINTER_PANEL_RADIUS));
         p->panel_nozzle_dia->SetBorderColor(panel_color.bd_normal);
-        p->panel_nozzle_dia->SetMinSize(FromDIP(PRINTER_PANEL_SIZE));
+        p->panel_nozzle_dia->SetMinSize(FromDIP(PING_NOZZLE_DIA_PANEL_SIZE));
         p->panel_nozzle_dia->Bind(wxEVT_LEFT_DOWN, [this](auto & evt) {
             p->combo_nozzle_dia->wxEvtHandler::ProcessEvent(evt);
         });
 
-        p->label_nozzle_title = new Label(p->panel_nozzle_dia, _L("Nozzle"), LB_PROPAGATE_MOUSE_EVENT);
+        p->label_nozzle_title = new Label(p->panel_nozzle_dia, _L("Nozzle size"), LB_PROPAGATE_MOUSE_EVENT);
         p->label_nozzle_title->SetFont(Label::Body_10);
 
         p->combo_nozzle_dia = new ComboBox(p->panel_nozzle_dia, wxID_ANY, wxString(""), wxDefaultPosition, wxDefaultSize, 0, nullptr, wxCB_READONLY);
         p->combo_nozzle_dia->SetBorderWidth(0);
         p->combo_nozzle_dia->GetDropDown().SetUseContentWidth(true);
-        p->combo_nozzle_dia->SetMinSize(FromDIP(wxSize(PRINTER_PANEL_SIZE.GetWidth() - 4, 26))); // requires a static value in here
-        p->combo_nozzle_dia->SetMaxSize(FromDIP(wxSize(PRINTER_PANEL_SIZE.GetWidth() - 4, 26))); // using -1 with wxEXPAND has issues
+        p->combo_nozzle_dia->SetMinSize(FromDIP(wxSize(PING_NOZZLE_DIA_PANEL_SIZE.GetWidth() - 4, 26))); // requires a static value in here
+        p->combo_nozzle_dia->SetMaxSize(FromDIP(wxSize(PING_NOZZLE_DIA_PANEL_SIZE.GetWidth() - 4, 26))); // using -1 with wxEXPAND has issues
         p->combo_nozzle_dia->Bind(wxEVT_COMBOBOX, [this](auto &e) {
             auto evt_combo = (*p->single_extruder).combo_diameter;
             evt_combo->SetSelection(e.GetSelection());
@@ -1839,19 +1851,13 @@ Sidebar::Sidebar(Plater *parent)
             p->panel_nozzle_dia->SetBackgroundColor(bg_color);
             p->panel_nozzle_dia->SetBorderColor(focused ? panel_color.bd_focus : panel_color.bd_normal);
             p->label_nozzle_title->SetBackgroundColour(bg_color);
-            p->label_nozzle_type->SetBackgroundColour(bg_color);
             p->combo_nozzle_dia->SetBackgroundColour(bg_color); // paints margins instead combo background
         };
         p->combo_nozzle_dia->Bind(wxEVT_SET_FOCUS,  [this, nozzle_focus_bg](auto& e) {nozzle_focus_bg(true ); e.Skip();});
         p->combo_nozzle_dia->Bind(wxEVT_KILL_FOCUS, [this, nozzle_focus_bg](auto& e) {nozzle_focus_bg(false); e.Skip();});
 
-        p->label_nozzle_type = new Label(p->panel_nozzle_dia, "Brass", LB_PROPAGATE_MOUSE_EVENT | wxST_ELLIPSIZE_END | wxALIGN_CENTRE_HORIZONTAL);
-        p->label_nozzle_type->SetFont(Label::Body_10);
-        p->label_nozzle_type->SetMinSize(FromDIP(wxSize(56, -1)));
-        p->label_nozzle_type->SetMaxSize(FromDIP(wxSize(56, -1)));
-
         // highlight border on hover
-        for (wxWindow *w : std::initializer_list<wxWindow *>{p->panel_nozzle_dia, p->label_nozzle_title, p->label_nozzle_type, p->combo_nozzle_dia}) {
+        for (wxWindow *w : std::initializer_list<wxWindow *>{p->panel_nozzle_dia, p->label_nozzle_title, p->combo_nozzle_dia}) {
             w->Bind(wxEVT_ENTER_WINDOW, [this, panel_color](wxMouseEvent &e) {
                 if(!p->combo_nozzle_dia->HasFocus())
                     p->panel_nozzle_dia->SetBorderColor(panel_color.bd_hover);
@@ -1865,12 +1871,69 @@ Sidebar::Sidebar(Plater *parent)
             });
         }
 
-        wxGridSizer *nozzle_dia_sizer = new wxGridSizer(3, 1, FromDIP(2), 0);
-        nozzle_dia_sizer->Add(p->label_nozzle_title, 0, wxALIGN_CENTER | wxTOP, FromDIP(4));
-        nozzle_dia_sizer->Add(p->combo_nozzle_dia  , 0, wxALIGN_CENTER | wxTOP | wxBOTTOM, FromDIP(2));
-        nozzle_dia_sizer->Add(p->label_nozzle_type , 0, wxALIGN_CENTER);
+        wxBoxSizer *nozzle_dia_sizer = new wxBoxSizer(wxVERTICAL);
+        nozzle_dia_sizer->AddStretchSpacer();
+        nozzle_dia_sizer->Add(p->label_nozzle_title, 0, wxALIGN_CENTER_HORIZONTAL);
+        nozzle_dia_sizer->Add(p->combo_nozzle_dia  , 0, wxALIGN_CENTER_HORIZONTAL);
+        nozzle_dia_sizer->AddStretchSpacer();
 
         p->panel_nozzle_dia->SetSizer(nozzle_dia_sizer);
+
+        // PING #119：噴嘴材質格，長相與動線同「口徑」那格
+        p->panel_nozzle_mat = new StaticBox(p->m_panel_printer_content);
+        p->panel_nozzle_mat->SetCornerRadius(FromDIP(PRINTER_PANEL_RADIUS));
+        p->panel_nozzle_mat->SetMinSize(FromDIP(PING_NOZZLE_MAT_PANEL_SIZE));
+        p->panel_nozzle_mat->Bind(wxEVT_LEFT_DOWN, [this](auto & evt) {
+            if (p->nozzle_mat_selectable)
+                p->combo_nozzle_mat->wxEvtHandler::ProcessEvent(evt);
+        });
+        p->label_nozzle_mat_title = new Label(p->panel_nozzle_mat, _L("Nozzle material"), LB_PROPAGATE_MOUSE_EVENT);
+        p->label_nozzle_mat_title->SetFont(Label::Body_10);
+
+        p->combo_nozzle_mat = new ComboBox(p->panel_nozzle_mat, wxID_ANY, wxString(""), wxDefaultPosition, wxDefaultSize, 0, nullptr, wxCB_READONLY);
+        p->combo_nozzle_mat->SetBorderWidth(0);
+        p->combo_nozzle_mat->GetDropDown().SetUseContentWidth(true);
+        p->combo_nozzle_mat->SetMinSize(FromDIP(wxSize(PING_NOZZLE_MAT_PANEL_SIZE.GetWidth() - 4, 26)));
+        p->combo_nozzle_mat->SetMaxSize(FromDIP(wxSize(PING_NOZZLE_MAT_PANEL_SIZE.GetWidth() - 4, 26)));
+        p->combo_nozzle_mat->Bind(wxEVT_COMBOBOX, [this](auto &e) {
+            // 選單順序固定：0＝黃銅、1＝硬化鋼（見 update_ping_nozzle_material）。
+            // 改完會重填這個下拉，所以等下拉自己的事件跑完再做。
+            const int sel = e.GetSelection();
+            if (sel == 0 || sel == 1)
+                wxGetApp().CallAfter([sel]() { wxGetApp().sidebar().select_ping_nozzle_material(sel == 1); });
+            e.Skip();
+        });
+        p->combo_nozzle_mat->Bind(wxEVT_SET_FOCUS,  [this](auto& e) { p->paint_nozzle_mat(true);  e.Skip(); });
+        p->combo_nozzle_mat->Bind(wxEVT_KILL_FOCUS, [this](auto& e) { p->paint_nozzle_mat(false); e.Skip(); });
+
+        p->label_nozzle_type = new Label(p->panel_nozzle_mat, "-", LB_PROPAGATE_MOUSE_EVENT | wxST_ELLIPSIZE_END | wxALIGN_CENTRE_HORIZONTAL);
+        p->label_nozzle_type->SetFont(Label::Body_14);
+        p->label_nozzle_type->SetMinSize(FromDIP(wxSize(PING_NOZZLE_MAT_PANEL_SIZE.GetWidth() - 8, 26)));
+        p->label_nozzle_type->SetMaxSize(FromDIP(wxSize(PING_NOZZLE_MAT_PANEL_SIZE.GetWidth() - 8, 26)));
+
+        for (wxWindow *w : std::initializer_list<wxWindow *>{p->panel_nozzle_mat, p->label_nozzle_mat_title, p->combo_nozzle_mat}) {
+            w->Bind(wxEVT_ENTER_WINDOW, [this](wxMouseEvent &e) {
+                if (!p->combo_nozzle_mat->HasFocus())
+                    p->paint_nozzle_mat(false, true);
+                e.Skip();
+            });
+            w->Bind(wxEVT_LEAVE_WINDOW, [this](wxMouseEvent &e) {
+                wxWindow *next_w = wxFindWindowAtPoint(wxGetMousePosition());
+                if (!p->combo_nozzle_mat->HasFocus() && (!next_w || !p->panel_nozzle_mat->IsDescendant(next_w)))
+                    p->paint_nozzle_mat(false);
+                e.Skip();
+            });
+        }
+
+        wxBoxSizer *nozzle_mat_sizer = new wxBoxSizer(wxVERTICAL);
+        nozzle_mat_sizer->AddStretchSpacer();
+        nozzle_mat_sizer->Add(p->label_nozzle_mat_title, 0, wxALIGN_CENTER_HORIZONTAL);
+        nozzle_mat_sizer->Add(p->combo_nozzle_mat      , 0, wxALIGN_CENTER_HORIZONTAL);
+        nozzle_mat_sizer->Add(p->label_nozzle_type     , 0, wxALIGN_CENTER_HORIZONTAL);
+        nozzle_mat_sizer->AddStretchSpacer();
+        p->panel_nozzle_mat->SetSizer(nozzle_mat_sizer);
+        p->combo_nozzle_mat->Hide();
+        p->paint_nozzle_mat(false);
 
         // Bed type selection
         p->panel_printer_bed = new StaticBox(p->m_panel_printer_content);
@@ -2637,25 +2700,6 @@ void Sidebar::update_presets(Preset::Type preset_type)
                 p->combo_nozzle_dia->Append(diameters[i], {});
             p->combo_nozzle_dia->SetSelection((*p->single_extruder).combo_diameter->GetSelection());
             
-            // ORCA update nozzle type
-            const auto& full_config = wxGetApp().preset_bundle->full_config();
-            wxString nozzle_type = "-";
-            const ConfigOptionEnumsGenericNullable* cfg_nozzle_type = full_config.option<ConfigOptionEnumsGenericNullable>("nozzle_type");
-            if(cfg_nozzle_type != nullptr){
-                std::vector<NozzleType> nozzle_types(cfg_nozzle_type->size());
-                for (size_t idx = 0; idx < cfg_nozzle_type->size(); ++idx)
-                    nozzle_types[idx] = NozzleType(cfg_nozzle_type->values[idx]);
-                nozzle_type = _L( // NEEDFIX this part can be replaced with shorter names
-                    nozzle_types[0] == ntHardenedSteel   ? "Hardened Steel" :
-                    nozzle_types[0] == ntStainlessSteel  ? "Stainless Steel" :
-                    nozzle_types[0] == ntTungstenCarbide ? "Tungsten Carbide" :
-                    nozzle_types[0] == ntBrass           ? "Brass"
-                                                         : "-" // Undefined
-                );
-            }
-            p->label_nozzle_type->SetLabel(nozzle_type);
-            p->label_nozzle_type->SetToolTip(nozzle_type == "-" ? "" : nozzle_type);
-
             p->image_printer_bed->SetBitmap(create_scaled_bitmap(image_path, this, PRINTER_THUMBNAIL_SIZE.GetHeight()));
         }
 
@@ -2673,7 +2717,121 @@ void Sidebar::update_presets(Preset::Type preset_type)
     // Synchronize config.ini with the current selections.
     wxGetApp().preset_bundle->export_selections(*wxGetApp().app_config);
 
+    if (preset_type == Preset::TYPE_PRINTER || preset_type == Preset::TYPE_FILAMENT)
+        update_ping_nozzle_material(); // PING #119
+
     BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(": exit.");
+}
+
+// ---- PING #119：側欄「材質」格與噴嘴磨損提醒 ----
+void Sidebar::priv::paint_nozzle_mat(bool focused, bool hovered)
+{
+    const bool dark = wxGetApp().dark_mode();
+    // 警示色＝CIS 桌面 App 警示黃：淺色介面 #946310 on #FFF6DF、深色介面 #FF9A52 照原底。
+    const bool warn_bg = nozzle_mat_warn && !focused && !dark;
+    const wxColour bg = warn_bg ? wxColour("#FFF6DF") :
+        StateColor::darkModeColorFor(focused ? wxColour("#FCEAE1") : nozzle_mat_selectable ? wxColour("#FFFFFF") : wxColour("#F8F8F8"));
+    const wxColour bd = (focused || (hovered && nozzle_mat_selectable)) ? wxColour("#EA4E16") :
+                        nozzle_mat_warn ? wxColour("#D9B565") : wxColour("#DBDBDB");
+    const wxColour fg = nozzle_mat_warn ? (dark ? wxColour("#FF9A52") : wxColour("#946310")) : wxColour("#262E30");
+    panel_nozzle_mat->SetBackgroundColor(bg);
+    panel_nozzle_mat->SetBorderColor(bd);
+    label_nozzle_mat_title->SetBackgroundColour(bg);
+    label_nozzle_mat_title->SetForegroundColour(StateColor::darkModeColorFor(fg));
+    label_nozzle_type->SetBackgroundColour(bg);
+    label_nozzle_type->SetForegroundColour(StateColor::darkModeColorFor(fg));
+    combo_nozzle_mat->SetBackgroundColour(bg);
+    combo_nozzle_mat->SetBackgroundColor(bg); // 警示底色要連下拉本體一起換，不然中間會留一塊白
+    combo_nozzle_mat->SetLabelColor(StateColor(fg));
+    panel_nozzle_mat->Refresh();
+}
+
+void Sidebar::update_ping_nozzle_material(bool after_slicing)
+{
+    PresetBundle *bundle = wxGetApp().preset_bundle;
+    if (bundle == nullptr || p->panel_nozzle_mat == nullptr)
+        return;
+    const Preset &printer = bundle->printers.get_edited_preset();
+    const auto   *opt     = printer.config.option<ConfigOptionEnumsGenericNullable>("nozzle_type");
+    const NozzleType type = (opt != nullptr && !opt->values.empty()) ? NozzleType(opt->values.front()) : ntUndefine;
+    const wxString type_name = type == ntHardenedSteel   ? _L("Hardened Steel") :
+                               type == ntStainlessSteel  ? _L("Stainless Steel") :
+                               type == ntTungstenCarbide ? _L("Tungsten Carbide") :
+                               type == ntBrass           ? _L("Brass") : wxString("-");
+
+    // 哪支線材會磨壞目前這顆黃銅噴嘴（取第一支）
+    p->nozzle_mat_selectable = bundle->ping_nozzle_material_selectable();
+    const Preset *worn_by = nullptr;
+    if (p->nozzle_mat_selectable && type == ntBrass) {
+        for (const std::string &name : bundle->filament_presets) {
+            const Preset *filament = bundle->filaments.find_preset(name, false);
+            const auto   *hrc      = filament ? filament->config.option<ConfigOptionInts>("required_nozzle_HRC") : nullptr;
+            if (hrc != nullptr && !hrc->values.empty() && hrc->values.front() > Print::get_hrc_by_nozzle_type(ntBrass)) {
+                worn_by = filament;
+                break;
+            }
+        }
+    }
+    p->nozzle_mat_warn = worn_by != nullptr;
+
+    // 材質格
+    p->combo_nozzle_mat->Clear();
+    p->combo_nozzle_mat->Append(_L("Brass"), {});
+    p->combo_nozzle_mat->Append(_L("Hardened Steel"), {});
+    if (type != ntBrass && type != ntHardenedSteel) // 使用者在機型設定頁自己填了別種：照實顯示，不替他改
+        p->combo_nozzle_mat->Append(type_name, {});
+    p->combo_nozzle_mat->SetSelection(type == ntBrass ? 0 : type == ntHardenedSteel ? 1 : 2);
+    p->combo_nozzle_mat->SetToolTip(type_name);
+    p->combo_nozzle_mat->Show(p->nozzle_mat_selectable);
+    p->label_nozzle_type->SetLabel(type_name);
+    p->label_nozzle_type->SetToolTip(type == ntUndefine ? wxString() : type_name);
+    p->label_nozzle_type->Show(!p->nozzle_mat_selectable);
+    const wxString title = _L("Nozzle material");
+    p->label_nozzle_mat_title->SetLabel(p->nozzle_mat_warn ? wxString::FromUTF8("⚠ ") + title : title);
+    p->paint_nozzle_mat(p->combo_nozzle_mat->HasFocus());
+    p->panel_nozzle_mat->Layout();
+
+    // 右下角提醒：條件變了才重跳；使用者關掉後不重複吵，切完片再提醒一次。不擋切片、不擋匯出。
+    Plater *plater = wxGetApp().plater();
+    NotificationManager *notify = plater ? plater->get_notification_manager() : nullptr;
+    if (notify == nullptr)
+        return;
+    const std::string key = worn_by ? printer.name + "|" + worn_by->name : std::string();
+    if (key == p->nozzle_wear_hint_key && !(after_slicing && worn_by))
+        return;
+    p->nozzle_wear_hint_key = key;
+    notify->close_notification_of_type(NotificationType::PINGNozzleWear);
+    if (worn_by == nullptr)
+        return;
+    const auto       *dia_opt = printer.config.option<ConfigOptionFloats>("nozzle_diameter");
+    const std::string dia     = dia_opt && !dia_opt->values.empty() ? get_diameter_string(float(dia_opt->values.front())) : std::string();
+    const std::string fil     = worn_by->alias.empty() ? worn_by->name : worn_by->alias;
+    const auto       *ft      = worn_by->config.option<ConfigOptionStrings>("filament_type");
+    const bool        is_cf   = ft && !ft->values.empty() && boost::algorithm::ends_with(ft->values.front(), "-CF");
+    const std::string body    = is_cf ?
+        _u8L("%1% contains carbon fiber. A hardened steel nozzle is recommended. The current nozzle is %2% brass; you can still slice without changing it.") :
+        _u8L("%1% needs a harder nozzle. A hardened steel nozzle is recommended. The current nozzle is %2% brass; you can still slice without changing it.");
+    notify->push_notification(NotificationType::PINGNozzleWear, NotificationManager::NotificationLevel::WarningNotificationLevel,
+        _u8L("This filament wears out brass nozzles") + "\n" + (boost::format(body) % fil % dia).str() + "\n",
+        (boost::format(_u8L("Nozzle replaced, set to %1% hardened steel")) % dia).str(),
+        [](wxEvtHandler *) {
+            // 這裡在畫通知的迴圈裡，改設定會動到通知清單 ⇒ 等這一格畫完再做。
+            wxGetApp().CallAfter([]() { wxGetApp().sidebar().select_ping_nozzle_material(true); });
+            return true;
+        });
+}
+
+void Sidebar::select_ping_nozzle_material(bool hardened)
+{
+    PresetBundle *bundle = wxGetApp().preset_bundle;
+    if (bundle == nullptr || !bundle->ping_nozzle_material_selectable())
+        return;
+    bundle->select_ping_nozzle_material(*wxGetApp().app_config, hardened ? ntHardenedSteel : ntBrass);
+    if (Tab *tab = wxGetApp().get_tab(Preset::TYPE_PRINTER))
+        tab->reload_config(); // 機型設定頁若開著，欄位跟著變
+    if (Plater *plater = wxGetApp().plater())
+        plater->on_config_change(bundle->full_config()); // 切片結果作廢，要重切
+    update_ping_nozzle_material();
 }
 
 //BBS
@@ -2832,9 +2990,19 @@ void Sidebar::msw_rescale()
     p->combo_printer->SetMaxSize(wxSize(-1, FromDIP(30))); // limiting height makes badge visible
     p->btn_edit_printer->msw_rescale();
 
-    p->panel_nozzle_dia->SetMinSize(FromDIP(PRINTER_PANEL_SIZE));
+    p->panel_nozzle_dia->SetMinSize(FromDIP(PING_NOZZLE_DIA_PANEL_SIZE));
     p->panel_nozzle_dia->SetCornerRadius(FromDIP(PRINTER_PANEL_RADIUS));
     p->combo_nozzle_dia->Rescale();
+    p->combo_nozzle_dia->SetMinSize(FromDIP(wxSize(PING_NOZZLE_DIA_PANEL_SIZE.GetWidth() - 4, 26)));
+    p->combo_nozzle_dia->SetMaxSize(FromDIP(wxSize(PING_NOZZLE_DIA_PANEL_SIZE.GetWidth() - 4, 26)));
+
+    p->panel_nozzle_mat->SetMinSize(FromDIP(PING_NOZZLE_MAT_PANEL_SIZE)); // PING #119
+    p->panel_nozzle_mat->SetCornerRadius(FromDIP(PRINTER_PANEL_RADIUS));
+    p->combo_nozzle_mat->Rescale();
+    p->combo_nozzle_mat->SetMinSize(FromDIP(wxSize(PING_NOZZLE_MAT_PANEL_SIZE.GetWidth() - 4, 26)));
+    p->combo_nozzle_mat->SetMaxSize(FromDIP(wxSize(PING_NOZZLE_MAT_PANEL_SIZE.GetWidth() - 4, 26)));
+    p->label_nozzle_type->SetMinSize(FromDIP(wxSize(PING_NOZZLE_MAT_PANEL_SIZE.GetWidth() - 8, 26)));
+    p->label_nozzle_type->SetMaxSize(FromDIP(wxSize(PING_NOZZLE_MAT_PANEL_SIZE.GetWidth() - 8, 26)));
 
     p->panel_printer_bed->SetMinSize(FromDIP(PRINTER_PANEL_SIZE));
     p->panel_printer_bed->SetCornerRadius(FromDIP(PRINTER_PANEL_RADIUS));
@@ -2961,6 +3129,7 @@ void Sidebar::sys_color_changed()
         combo->sys_color_changed();
 #endif
     p->combo_printer->sys_color_changed();
+    p->paint_nozzle_mat(p->combo_nozzle_mat->HasFocus()); // PING #119
     for (PlaterPresetComboBox* combo : p->combos_filament)
         combo->sys_color_changed();
 
@@ -2972,7 +3141,7 @@ void Sidebar::sys_color_changed()
     p->image_printer_bed->SetSize(FromDIP(PRINTER_THUMBNAIL_SIZE));
 
     // call a kill focus event to ensure new colors applied
-    for (ComboBox* combo : std::vector<ComboBox*>{p->combo_printer, p->combo_nozzle_dia, p->combo_printer_bed}){
+    for (ComboBox* combo : std::vector<ComboBox*>{p->combo_printer, p->combo_nozzle_dia, p->combo_nozzle_mat, p->combo_printer_bed}){
         wxFocusEvent fakeEvent(wxEVT_KILL_FOCUS);
         fakeEvent.SetEventObject(combo);
         combo->HandleWindowEvent(fakeEvent);
@@ -9939,6 +10108,8 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(":finished, reload print soon");
         m_is_slicing = false;
         this->preview->reload_print(false);
+        if (evt.success())
+            sidebar->update_ping_nozzle_material(true); // PING #119：切完再提醒一次（不擋匯出）
         /* BBS if in publishing progress */
         if (m_is_publishing) {
             if (m_publish_dlg && !m_publish_dlg->was_cancelled()) {
@@ -16569,6 +16740,7 @@ void Plater::on_filament_change(size_t filament_idx)
     if (filament == nullptr)
         return;
     std::string filament_type = filament->config.option<ConfigOptionStrings>("filament_type")->values[0];
+    sidebar().update_ping_nozzle_material(); // PING #119：換線材的當下就提醒
 }
 
 // BBS.

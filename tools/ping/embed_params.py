@@ -1829,6 +1829,10 @@ CF_FILAMENT_TYPES = {
 #   `PING PA-CF - Classic` 只給 **Classic 單料頭**（`DUAL * 單料頭`）全口徑；DUAL 雙料本體機與
 #   同進機選不到它。語意與 F 系那條一致（CF 只進單料頭），清單同樣動態取自本輪 machine_list。
 CF_FILAMENTS_CLASSIC = ("PING PA-CF - Classic",)
+# 🆕 工作票 #119（Eric 2026-12-26「可選＋提醒」）：加纖線材會磨黃銅噴嘴 ⇒ 標「需要的噴嘴硬度」。
+#   硬度表＝resources/info/nozzle_info.json（黃銅 2、不鏽鋼 20、硬化鋼 55）；40＝黃銅與不鏽鋼都不夠、硬化鋼夠。
+#   這個鍵有兩個用途：①側欄「材質」能不能選硬化鋼，看該機有沒有這種線材 ②選了線材而噴嘴是黃銅就提醒（不擋切片）。
+CF_REQUIRED_NOZZLE_HRC = "40"
 ABSCF_FILAMENT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "base", "abscf", "filament")
 
 def abscf_fast_overrides():
@@ -4516,6 +4520,7 @@ def main(src_base):
         _cfd["compatible_printers"] = list(_machines)
         if _cfn in CF_FILAMENT_TYPES:
             _cfd["filament_type"] = [CF_FILAMENT_TYPES[_cfn]]
+        _cfd["required_nozzle_HRC"] = [CF_REQUIRED_NOZZLE_HRC]
         jdump(_cfp, _cfd)
         print("  CF 只在單噴頭（%s）：%s → %d 台" % (_tag, _cfn, len(_machines)))
 

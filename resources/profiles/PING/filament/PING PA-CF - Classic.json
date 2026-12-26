@@ -69,6 +69,9 @@
     "slow_down_min_speed": [
         "25"
     ],
+    "required_nozzle_HRC": [
+        "40"
+    ],
     "alias": "PING PA-CF - Classic",
     "compatible_printers": [
         "DUAL 300 單料頭 0.25 nozzle",

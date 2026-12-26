@@ -111,6 +111,14 @@ public:
     //BBS: change it to public
     void     load_selections(AppConfig &config, const PresetPreferences& preferred_selection = PresetPreferences());
 
+    // PING（工作票 #119，Eric 2026-12-26 做法 3）：單料頭的噴嘴材質（黃銅／硬化鋼）由使用者在側欄選，
+    // 記在 AppConfig 這一節，鍵＝系統機型預設名（含口徑）⇒ 每台、每個口徑各記一份，重開還在。
+    // 選了之後直接寫進記憶體裡的機型預設（不寫檔、不算「已修改」）；開別人的專案檔照本機的選擇。
+    static constexpr const char *PING_NOZZLE_MATERIAL_SECTION = "ping_nozzle_material";
+    // 這台能不能選材質＝有沒有「需要較硬噴嘴」的 PING 線材列它為相容機型（required_nozzle_HRC > 0）。
+    bool     ping_nozzle_material_selectable() const;
+    void     select_ping_nozzle_material(AppConfig &config, NozzleType type);
+
     // BBS Load user presets
     PresetsConfigSubstitutions load_user_presets(std::string user, ForwardCompatibilitySubstitutionRule rule);
     PresetsConfigSubstitutions load_user_presets(AppConfig &config, std::map<std::string, std::map<std::string, std::string>>& my_presets, ForwardCompatibilitySubstitutionRule rule);
@@ -396,6 +404,11 @@ private:
     // Load print, filament & printer presets from a config. If it is an external config, then the name is extracted from the external path.
     // and the external config is just referenced, not stored into user profile directory.
     // If it is not an external config, then the config will be stored into the user profile directory.
+    // PING #119：把某個系統機型預設（與由它衍生的使用者預設）的 nozzle_type 換成指定材質。
+    void                        set_ping_nozzle_material(const std::string &base_name, NozzleType type);
+    void                        load_ping_nozzle_materials(const AppConfig &config);
+    std::map<std::string, NozzleType> m_ping_nozzle_materials;
+
     void                        load_config_file_config(const std::string &name_or_path, bool is_external, DynamicPrintConfig &&config, Semver file_version = Semver(), bool selected = false);
     /*ConfigSubstitutions         load_config_file_config_bundle(
         const std::string &path, const boost::property_tree::ptree &tree, ForwardCompatibilitySubstitutionRule compatibility_rule);*/

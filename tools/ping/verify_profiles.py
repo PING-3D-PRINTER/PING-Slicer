@@ -3086,6 +3086,23 @@ for _cfn, _cfwant in _CF_TYPE_WANT.items():
     if _cfty0 != _cfwant:
         err(f"[CF單噴頭] {_cfn}: filament_type={_cfty0!r} ≠ {_cfwant!r}"
             f" ⇒ 下拉不會把它收進 CF/GF 類（判定＝型別結尾 -CF／-GF）")
+# 🆕 工作票 #119（Eric 2026-12-26「可選＋提醒」）：加纖線材必須標「需要的噴嘴硬度」，值要高於不鏽鋼、不超過硬化鋼。
+#   少了它：側欄「材質」變成不能選、黃銅提醒也不跳，而畫面不會報錯。別種線材目前一支都不該有
+#   （多了會讓那些機型冒出材質選單，並對不磨噴嘴的線材亂提醒）。
+_hrc_tab = json.load(io.open(os.path.join(os.path.dirname(os.path.dirname(PINGDIR)), "info", "nozzle_info.json"), encoding="utf-8"))["nozzle_hrc"]
+for _fn, (_k, _d) in presets.items():
+    if _k != "filament":
+        continue
+    _hrc = _d.get("required_nozzle_HRC")
+    if _fn in _CF_TYPE_WANT:
+        try:
+            _ok = len(_hrc) == 1 and _hrc_tab["stainless_steel"] < int(_hrc[0]) <= _hrc_tab["hardened_steel"]
+        except (TypeError, ValueError):
+            _ok = False
+        if not _ok:
+            err(f"[噴嘴硬度 #119] {_fn}: required_nozzle_HRC={_hrc!r}，要高於不鏽鋼 {_hrc_tab['stainless_steel']}、不超過硬化鋼 {_hrc_tab['hardened_steel']}")
+    elif _hrc is not None and any(str(_v) != "0" for _v in _hrc):
+        err(f"[噴嘴硬度 #119] {_fn}: 不是加纖線材卻標了 required_nozzle_HRC={_hrc!r}")
 _cf_census = {"單料頭": 0, "Classic 單料頭": 0, "其餘": 0}
 for _n, (_k, _d) in presets.items():
     if _k != "machine_model":          # 🔴 預勾在機型層（machine_model_list），不在口徑 preset
