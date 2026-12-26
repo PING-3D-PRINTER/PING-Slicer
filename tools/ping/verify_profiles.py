@@ -482,6 +482,11 @@ for name, (kind, d) in presets.items():
             for key in ("support_air_filtration", "support_chamber_temp_control"):
                 if d.get(key) != "0":
                     err(f"[機型支援排風扇／艙溫＝關 0929] {name}: {key}={d.get(key)!r}, expected '0'")
+        # 🆕 檢查 10-d（工作票 #122；2026-12-26，牌 c-1226-SML-01）：自動擺放偏好位置＝盤心。
+        #   值是外框比例不是座標；0,0＝外框左下角，圓盤上那一點在盤外 ⇒ 自動擺放會把模型放到盤外。
+        #   產生器＝embed_params 4b-4e。
+        if d.get("instantiation") == "true" and d.get("best_object_pos") != "0.5,0.5":
+            err(f"[自動擺放偏好位置＝盤心 1226] {name}: best_object_pos={d.get('best_object_pos')!r}, expected '0.5,0.5'")
         # 檢查 10（Eric 2026-07-17 裁「全機隊」）：機器動力學＝Klipper 實值（時間預估校正）；
         # DL1016 與 Classic 前代機跳過
         if ("machine_max_acceleration_x" in d and "DL1016" not in name
@@ -3361,6 +3366,25 @@ for _n, (_k, _d) in presets.items():
 if _pn_mach == 0:
     err("[檔名 printer_name 1204] 沒有掃到任何內建機器 ⇒ 判定失效")
 print(f"檔名 {{printer_name}}：製程 {_pn_proc - _pn_bad}／{_pn_proc} 支合格；內建機器名稱格式 {_pn_mach - _pn_mbad}／{_pn_mach} 台合格")
+# 🆕 檢查 12-f（工作票 #117；2026-12-26，牌 c-1226-SML-01）：多料機的預設線材，各槽噴嘴溫度要一樣。
+#    PING 的雙料／四料是多進一出、共用一顆噴嘴 ⇒ 同一台機各槽溫度不同，列印時就會一直升降溫。
+#    V3.6.3 踩過：主料預設 220、SupPLA 210，客戶開精靈就看到兩支不同溫（10-22 主料改 210 後才一致，當時沒有守衛）。
+_dt_mach = _dt_bad = 0
+for _n, (_k, _d) in presets.items():
+    if _k != "machine" or _d.get("instantiation") != "true":
+        continue
+    _dfp = _d.get("default_filament_profile") or []
+    if len(_dfp) < 2:
+        continue
+    _dt_mach += 1
+    for _tk in ("nozzle_temperature_initial_layer", "nozzle_temperature"):
+        _tv = [(_pn_get(_f, _tk) or [None])[0] for _f in _dfp]
+        if None in _tv or len(set(_tv)) != 1:
+            _dt_bad += 1
+            err(f"[多料機預設線材同溫 1226] {_n}: {_tk} 各槽＝{dict(zip(_dfp, _tv))!r}")
+if _dt_mach == 0:
+    err("[多料機預設線材同溫 1226] 沒有掃到任何多料機 ⇒ 判定失效")
+print(f"多料機預設線材同溫：{_dt_mach} 台、{_dt_bad} 處不一致")
 if errors:
     print(f"\n[FAIL] {len(errors)} 個問題：")
     for e in errors:

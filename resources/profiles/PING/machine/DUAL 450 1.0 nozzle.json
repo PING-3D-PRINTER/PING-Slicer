@@ -11,7 +11,7 @@
     "bed_mesh_min": "-99999,-99999",
     "bed_mesh_probe_distance": "50,50",
     "before_layer_change_gcode": ";BEFORE_LAYER_CHANGE\n;LAYER:[layer_num]\nG92 E0",
-    "best_object_pos": "0,0",
+    "best_object_pos": "0.5,0.5",
     "change_extrusion_role_gcode": "",
     "change_filament_gcode": "{if next_extruder == 0}M6050 S1 P0{else}M6050 S0 P0{endif}",
     "cooling_tube_length": "0",

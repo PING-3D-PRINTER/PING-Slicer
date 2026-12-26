@@ -3900,6 +3900,26 @@ def main(src_base):
     if so_set:
         print("  機型「支援空氣過濾／支援控制列印設備內部溫度」一律關：改 %d 台" % so_set)
 
+    # 4b-4e. ★ 自動擺放的偏好位置 best_object_pos 一律 0.5,0.5＝盤心（工作票 #122；2026-12-26，牌 c-1226-SML-01）：
+    #   這個鍵是「佔列印板外框的比例」0～1，不是座標。交付來源與範本多數寫 0,0（把盤心當原點的寫法），
+    #   在程式裡的意思是「外框左下角」⇒ 圓盤的外框角落在盤外，按「自動擺放」模型就被放到盤外左下。
+    #   Eric 沒有裁過要偏一邊的機型 ⇒ 全機型同一個值（跟 Orca 預設相同），不逐支改交付來源。
+    #   引擎端另有一道（Arrange.cpp：非矩形床、指定點不在盤上就維持置中），給已經存了 0,0 的舊專案檔用。
+    #   守衛＝verify_profiles.py 檢查 10-d。
+    BEST_OBJECT_POS = "0.5,0.5"
+    bo_set = 0
+    for _fp in sorted(glob.glob(os.path.join(PINGDIR, "machine", "*.json"))):
+        _d = json.load(io.open(_fp, encoding="utf-8"))
+        if _d.get("type") != "machine" or _d.get("instantiation") != "true":
+            continue
+        if _d.get("best_object_pos") == BEST_OBJECT_POS:
+            continue
+        _d["best_object_pos"] = BEST_OBJECT_POS
+        jdump(_fp, _d)
+        bo_set += 1
+    if bo_set:
+        print("  機型自動擺放偏好位置＝盤心 0.5,0.5：改 %d 台" % bo_set)
+
     # 4b-5b. ★ 線材收縮補償全庫一致＝100%（Eric 2026-08-09 裁 A；回報中心「線材收縮補償將被停用」單）
     #
     # 🔴 引擎規則（`Print.cpp:3623 has_same_shrinkage_compensations`）：**所有用到的料，
