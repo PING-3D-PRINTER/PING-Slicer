@@ -707,8 +707,17 @@ public:
         // if best object center is not bed center, specify starting point here
         if (std::abs(this->params.align_center.x() - 0.5) > 0.001 || std::abs(this->params.align_center.y() - 0.5) > 0.001) {
             auto binbb = sl::boundingBox(m_bin);
-            m_pconf.best_object_pos = binbb.minCorner() + Point{ binbb.width() * this->params.align_center.x(), binbb.height() * this->params.align_center.y() };
-            m_pconf.alignment = PConfig::Alignment::USER_DEFINED;
+            const Point best_object_pos = binbb.minCorner() + Point{ binbb.width() * this->params.align_center.x(), binbb.height() * this->params.align_center.y() };
+            // PING: the position is given relative to the bounding box of the bed, but on a round (or cut) bed
+            // the corners of that box are off the bed, and finalAlign() only keeps the pile inside the box.
+            // Keep the default centering when the requested point is not on the bed.
+            bool on_bed = true;
+            if constexpr (!std::is_same_v<TBin, Box>)
+                on_bed = sl::isInside(best_object_pos, m_bin);
+            if (on_bed) {
+                m_pconf.best_object_pos = best_object_pos;
+                m_pconf.alignment = PConfig::Alignment::USER_DEFINED;
+            }
         }
 
         for (auto& region : m_pconf.m_excluded_regions) {

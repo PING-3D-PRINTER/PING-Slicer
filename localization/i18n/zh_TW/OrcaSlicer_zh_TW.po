@@ -21885,3 +21885,27 @@ msgstr "開換料塔時，同一盤每個物件的筏層頂面層數要一樣，
 
 msgid "The prime tower requires that all objects have the same raft middle layer height."
 msgstr "開換料塔時，同一盤每個物件的筏層中段層高要一樣，請調整「筏層中段層高」。"
+
+#
+# ==== 以下由 tools/ping/mo_patch.py 自動補入：只存在於入版 .mo 的條目 ====
+# .po 不是生效來源（CMake 的 gettext_po_to_mo 不在 ALL_BUILD 內），
+# 產品吃 resources/i18n/zh_TW/*.mo。改譯文請走本腳本，見 SOP_翻譯與i18n入版.md。
+#
+
+msgid "%1% contains carbon fiber. A hardened steel nozzle is recommended. The current nozzle is %2% brass; you can still slice without changing it."
+msgstr "%1% 含碳纖維，建議換上硬化鋼噴嘴再印。現在選的是 %2% 黃銅；不換也可以切片。"
+
+msgid "%1% needs a harder nozzle. A hardened steel nozzle is recommended. The current nozzle is %2% brass; you can still slice without changing it."
+msgstr "%1% 需要較硬的噴嘴，建議換上硬化鋼噴嘴再印。現在選的是 %2% 黃銅；不換也可以切片。"
+
+msgid "Nozzle material"
+msgstr "材質"
+
+msgid "Nozzle replaced, set to %1% hardened steel"
+msgstr "已換好，改成 %1% 硬化鋼"
+
+msgid "Nozzle size"
+msgstr "口徑"
+
+msgid "This filament wears out brass nozzles"
+msgstr "這支線材會磨壞黃銅噴嘴"

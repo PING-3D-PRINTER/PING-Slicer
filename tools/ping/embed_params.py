@@ -1853,6 +1853,10 @@ CF_FILAMENT_TYPES = {
 #   `PING PA-CF - Classic` 只給 **Classic 單料頭**（`DUAL * 單料頭`）全口徑；DUAL 雙料本體機與
 #   同進機選不到它。語意與 F 系那條一致（CF 只進單料頭），清單同樣動態取自本輪 machine_list。
 CF_FILAMENTS_CLASSIC = ("PING PA-CF - Classic",)
+# 🆕 工作票 #119（Eric 2026-12-26「可選＋提醒」）：加纖線材會磨黃銅噴嘴 ⇒ 標「需要的噴嘴硬度」。
+#   硬度表＝resources/info/nozzle_info.json（黃銅 2、不鏽鋼 20、硬化鋼 55）；40＝黃銅與不鏽鋼都不夠、硬化鋼夠。
+#   這個鍵有兩個用途：①側欄「材質」能不能選硬化鋼，看該機有沒有這種線材 ②選了線材而噴嘴是黃銅就提醒（不擋切片）。
+CF_REQUIRED_NOZZLE_HRC = "40"
 ABSCF_FILAMENT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "base", "abscf", "filament")
 
 def abscf_fast_overrides():
@@ -3924,6 +3928,26 @@ def main(src_base):
     if so_set:
         print("  機型「支援空氣過濾／支援控制列印設備內部溫度」一律關：改 %d 台" % so_set)
 
+    # 4b-4e. ★ 自動擺放的偏好位置 best_object_pos 一律 0.5,0.5＝盤心（工作票 #122；2026-12-26，牌 c-1226-SML-01）：
+    #   這個鍵是「佔列印板外框的比例」0～1，不是座標。交付來源與範本多數寫 0,0（把盤心當原點的寫法），
+    #   在程式裡的意思是「外框左下角」⇒ 圓盤的外框角落在盤外，按「自動擺放」模型就被放到盤外左下。
+    #   Eric 沒有裁過要偏一邊的機型 ⇒ 全機型同一個值（跟 Orca 預設相同），不逐支改交付來源。
+    #   引擎端另有一道（Arrange.cpp：非矩形床、指定點不在盤上就維持置中），給已經存了 0,0 的舊專案檔用。
+    #   守衛＝verify_profiles.py 檢查 10-d。
+    BEST_OBJECT_POS = "0.5,0.5"
+    bo_set = 0
+    for _fp in sorted(glob.glob(os.path.join(PINGDIR, "machine", "*.json"))):
+        _d = json.load(io.open(_fp, encoding="utf-8"))
+        if _d.get("type") != "machine" or _d.get("instantiation") != "true":
+            continue
+        if _d.get("best_object_pos") == BEST_OBJECT_POS:
+            continue
+        _d["best_object_pos"] = BEST_OBJECT_POS
+        jdump(_fp, _d)
+        bo_set += 1
+    if bo_set:
+        print("  機型自動擺放偏好位置＝盤心 0.5,0.5：改 %d 台" % bo_set)
+
     # 4b-5b. ★ 線材收縮補償全庫一致＝100%（Eric 2026-08-09 裁 A；回報中心「線材收縮補償將被停用」單）
     #
     # 🔴 引擎規則（`Print.cpp:3623 has_same_shrinkage_compensations`）：**所有用到的料，
@@ -4531,6 +4555,7 @@ def main(src_base):
         _cfd["compatible_printers"] = list(_machines)
         if _cfn in CF_FILAMENT_TYPES:
             _cfd["filament_type"] = [CF_FILAMENT_TYPES[_cfn]]
+        _cfd["required_nozzle_HRC"] = [CF_REQUIRED_NOZZLE_HRC]
         jdump(_cfp, _cfd)
         print("  CF 只在單噴頭（%s）：%s → %d 台" % (_tag, _cfn, len(_machines)))
 

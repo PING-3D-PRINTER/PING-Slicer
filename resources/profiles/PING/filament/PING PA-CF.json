@@ -118,5 +118,8 @@
         "FP300 關門 0.2 nozzle",
         "FP300 關門 0.4 nozzle",
         "FP300 關門 0.6 nozzle"
+    ],
+    "required_nozzle_HRC": [
+        "40"
     ]
 }

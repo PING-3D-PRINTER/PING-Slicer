@@ -15,6 +15,19 @@ MAGIC_LE = 0x950412DE
 
 # 新增字串：msgid（必須與 C++ L() 字串 byte-for-byte 一致）→ 繁中翻譯
 NEW_ENTRIES = {
+    # PING（2026-12-26・牌 c-1226-NOZ-01，工作票 #119）：側欄噴嘴拆「口徑」「材質」兩格＋加纖線材配黃銅的提醒。
+    "Nozzle size": "口徑",
+    "Nozzle material": "材質",
+    "This filament wears out brass nozzles": "這支線材會磨壞黃銅噴嘴",
+    (
+        "%1% contains carbon fiber. A hardened steel nozzle is recommended. "
+        "The current nozzle is %2% brass; you can still slice without changing it."
+    ): "%1% 含碳纖維，建議換上硬化鋼噴嘴再印。現在選的是 %2% 黃銅；不換也可以切片。",
+    (
+        "%1% needs a harder nozzle. A hardened steel nozzle is recommended. "
+        "The current nozzle is %2% brass; you can still slice without changing it."
+    ): "%1% 需要較硬的噴嘴，建議換上硬化鋼噴嘴再印。現在選的是 %2% 黃銅；不換也可以切片。",
+    "Nozzle replaced, set to %1% hardened steel": "已換好，改成 %1% 硬化鋼",
     # PING（2026-11-16・牌 c-1116-MFT-01，回報中心 #253）：有機樹落在模型上的那一腳往外擴（新參數）。
     #   tooltip 的 msgid 是 C++ 三段字串常數相接後的結果，空格要一致。
     "Expansion on model": "模型上支撐擴展",
