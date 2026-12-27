@@ -1028,6 +1028,30 @@ def apply_sync_prime4(mac):
                                   + sync_prime4_block(xa, xb, y0, m.group("z"), e) + m.group("tail"))
     return True
 
+# ★ 雙料照片磚預擠＝左右分開擠（Eric 2026-12-26「改成分開擠」，工作票 #124）：
+#   原本 M6050 S0.5 兩支各半一起擠，單邊卡料時線只會變淡、看不出來，也只推一半的量。
+#   改成跟分開模式的 T1,T0,(T1,T0) 同序：先右（S0）再左（S1）輪流，最後一條是左邊。條數、位置、每條 E 不變。
+#   只管 FD 開頭的「同進照片磚」恰 13 支；一般同進與 FF 四料不動。來源範本仍是同進，在 post-pass（main 4b-10）改寫。
+def apply_phototile_split_prime(mac):
+    model = mac.get("printer_model") or ""
+    if not (model.startswith("FD") and model.endswith("同進照片磚")):
+        return False
+    lines = [l.rstrip() for l in mac["machine_start_gcode"].replace("\r\n", "\n").split("\n")]
+    if lines.count("M6050 S0.5") != 1 or any(l.startswith("M6051") for l in lines):
+        raise SystemExit("[停手] 照片磚分開預擠：%s 的進料行不符預期" % mac.get("name"))
+    out, n = [], 0
+    for l in lines:
+        if l == "M6050 S0.5":
+            l = "M6050 S0"
+        elif l.startswith("G0 F800 "):          # 第 2 條起的接近移動＝換邊的位置
+            n += 1
+            out.append("M6051 S%d" % (n % 2))
+        out.append(l)
+    if n not in (1, 3):
+        raise SystemExit("[停手] 照片磚分開預擠：%s 應是 2 或 4 條，實得 %d" % (mac.get("name"), n + 1))
+    mac["machine_start_gcode"] = "\n".join(out)
+    return True
+
 # ★ 預擠點升溫——【2026-07-20 Eric 裁回退・停用】實測失敗：冷噴頭先移到預擠第一點才升溫，
 # 升溫過程殘料滲出、在第一點原地積一坨（前面沒有清噴頭步驟）；需配套「清噴頭」等其他機制
 # 驗證通過才重新納入。函式與 Classic 守衛留存備查（main 4e 呼叫已停用），首發＝主線 04725e02。
@@ -4218,6 +4242,17 @@ def main(src_base):
         raise SystemExit("[停手] 同進預擠四條：應恰 33 支機器檔（FD450／600／800 Pro 同進 12＋同進照片磚 9；"
                          "FF600／FF800 同進 6＋同進照片磚 6），實得 %d" % _sp4)
     print("  高流量同進預擠線 4 條：%d 支機器檔" % _sp4)
+
+    # 4b-10. ★ 雙料照片磚預擠左右分開擠（規則見 apply_phototile_split_prime；要在四條展開之後）。
+    _pts = 0
+    for _fp in sorted(glob.glob(os.path.join(PINGDIR, "machine", "*nozzle.json"))):
+        _d = json.load(io.open(_fp, encoding="utf-8"))
+        if apply_phototile_split_prime(_d):
+            jdump(_fp, _d)
+            _pts += 1
+    if _pts != 13:
+        raise SystemExit("[停手] 照片磚分開預擠：應恰 13 支機器檔，實得 %d" % _pts)
+    print("  雙料照片磚預擠左右分開：%d 支機器檔" % _pts)
 
     # 4c. 封面（cover 以機型名解析——坑#11）：
     #     家族基本款=機器照片；單料頭/同進 模式卡=透明空白（2026-06-10 使用者定）；孤兒封面刪除

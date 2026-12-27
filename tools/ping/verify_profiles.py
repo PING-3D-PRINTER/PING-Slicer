@@ -1411,8 +1411,17 @@ def _sp4_expect(model, nz):
         out += [f"G0 F{5000 if i == 0 else 800} X{xa} Y{y0 + 2 * i} Z{z}", "G92 E0", f"G1 F800 X{xb} Y{y0 + 2 * i} E{e}"]
         out.append("G92 E0" if i < 3 else f"G1 Z1 E{e - 1}")
     out.append("G92 E0")
+    return _split_feed(out) if m.group(1) == "FD" and m.group(3) and model.endswith("照片磚") else out
+# ★ 雙料照片磚預擠左右分開擠（Eric 2026-12-26，工作票 #124）：先右 S0 再左 S1 輪流、末條左；恰 13 支。
+def _split_feed(seq):
+    out, n = ["M6050 S0"], 0
+    for l in seq[1:]:
+        if l.startswith("G0 F800 "):
+            n += 1
+            out.append("M6051 S%d" % (n % 2))
+        out.append(l)
     return out
-_sp4_n, _sp2_n = 0, 0
+_sp4_n, _sp2_n, _split_n = 0, 0, 0
 for _mn, (_k, _d) in presets.items():
     if _k != "machine" or _d.get("instantiation") != "true":
         continue
@@ -1423,6 +1432,16 @@ for _mn, (_k, _d) in presets.items():
     _after = [l.strip() for l in _sg.split("G28 ;Home", 1)[-1].split("\n") if l.strip()]
     _nlines = len([l for l in _after if re.match(r"G[123] F800 .*E\d", l)])
     _exp = _sp4_expect(_model, str(_d.get("printer_variant", "")))
+    _feeds = [l for l in _after if re.match(r"M605[012]|T\d", l)]
+    if _model.startswith("FD") and _model.endswith("照片磚"):
+        if _feeds != ["M6050 S0", "M6051 S1", "M6051 S0", "M6051 S1"][:_nlines] or \
+                len([l for l in _after if l.startswith("G0 F800 ")]) != _nlines - 1 or \
+                any(l.startswith("G0 F800 ") and not _after[i - 1].startswith("M6051") for i, l in enumerate(_after)):
+            err(f"[照片磚分開預擠 #124] {_mn}: 進料順序不符：{_feeds}")
+        else:
+            _split_n += 1
+    elif any(l.startswith("M6051") for l in _feeds):
+        err(f"[照片磚分開預擠 #124 範圍外] {_mn}: 不應分開擠：{_feeds}")
     if re.fullmatch(r"(FD(450|600|800) Pro|FF(600|800)) 同進(照片磚)?", _model):
         if _exp is None:
             err(f"[高流量同進預擠 4 條 c-1206-PRM-01] {_mn}: 口徑 {_d.get('printer_variant')!r} 沒有期望值對照")
@@ -1437,6 +1456,9 @@ for _mn, (_k, _d) in presets.items():
             _sp2_n += 1
 if _sp4_n != 33:
     err(f"[高流量同進預擠 4 條 c-1206-PRM-01] 應恰 33 支（FD450／600／800 Pro 同進 12＋同進照片磚 9；FF600／FF800 同進 6＋同進照片磚 6），實得 {_sp4_n}")
+if _split_n != 13:
+    err(f"[照片磚分開預擠 #124] 應恰 13 支，實得 {_split_n}")
+print(f"雙料照片磚預擠左右分開：{_split_n} 支")
 print(f"高流量同進預擠線：4 條 {_sp4_n} 支｜範圍外同進機維持 2 條 {_sp2_n} 支")
 
 # 檢查 10-b 射程（c-1109-FDA-01）：鈑金框 FD300 系＝本體／同進／單料頭／關門 各 3 口徑＋同進照片磚 2 口徑＝14 支。
