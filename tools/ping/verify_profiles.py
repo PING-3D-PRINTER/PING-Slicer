@@ -609,9 +609,11 @@ for name, (kind, d) in presets.items():
                 "fuzzy_skin_point_distance": "0.8",
                 "outer_wall_speed": "120",
                 "sparse_infill_speed": "200",
-                # 首層不跟著 ×2：Eric 2026-09-12 晚二裁 80 → 60（牌 c-0912-PTI-09）
-                "initial_layer_speed": "60",
-                "initial_layer_infill_speed": "60",
+                # 首層不跟著 ×2：Eric 2026-09-12 晚二裁 80 → 60（牌 c-0912-PTI-09）；
+                # 2026-12-29 改裁 60 → 30、底邊 5 → 10（牌 c-1229-T135-01：磚印到高處連底邊離床）
+                "initial_layer_speed": "30",
+                "initial_layer_infill_speed": "30",
+                "brim_width": "10",
                 "bridge_speed": "100",
                 # 🆕 2026-10-23 Eric 裁（牌 c-1023-RIR-01／-02，產生器 4b-8）：三項照片磚全跟——
                 #    減小填充回抽關（照片磚填充 0%＝本來就不作用）；懸空降速開（四段 ×2 值 160/100/100/100

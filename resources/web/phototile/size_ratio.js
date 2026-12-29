@@ -54,7 +54,7 @@
   }
 
   // 厚度下限（AIP 刀 2；規格 照片磚_核心規格.md R9-11 Q4～Q7）：磚越高越要厚，不然印的時候會倒。
-  // 下限＝高 ÷ 15 往上取到 0.5 mm、最少 10，全部機型都套（Q5）；自動值再疊在料數預設（雙料 10、四料 20）上面。
+  // 下限＝高 ÷ 15 往上取到 0.5 mm、最少 10，全部機型都套（Q5）；自動值再疊在料數預設（雙料 15、四料 20）上面。
   // 上限 30→40（Q5：600 mm 高要 40）——同值另住 index.html 的 #tIn max 與 engine.js normalizeRequest 的 thick clamp，改要一起改。
   const THICK_MIN_MM = 2, THICK_MAX_MM = 40, THICK_TIP_RATIO = 15, THICK_TIP_MIN_MM = 10;
 

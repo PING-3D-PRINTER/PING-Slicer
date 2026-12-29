@@ -29,7 +29,7 @@ const {
 }
 
 /* AIP 刀 2：厚度下限＝高 ÷ 15 往上取到 0.5、最少 10（規格 R9-11 Q4／Q5）；
-   自動值＝max(料數預設〔雙料 10、四料 20〕, 下限)；上限 40。驗收三點＝計畫頁 §06 第 2 列（高 150→10、300→20、600→40）。 */
+   自動值＝max(料數預設〔雙料 15、四料 20〕, 下限)；上限 40。驗收三點＝計畫頁 §06 第 2 列（下限：高 150→10、300→20、600→40）。 */
 {
   assert.equal(thickFloorMm(150), 10);
   assert.equal(thickFloorMm(300), 20);
@@ -42,6 +42,9 @@ const {
   assert.equal(thickFloorMm(Number.NaN), 10);
 
   assert.equal(thickAutoMm(10, 150), 10);
+  assert.equal(thickAutoMm(15, 70), 15, "雙料預設 15（Eric 2026-12-29）");
+  assert.equal(thickAutoMm(15, 150), 15);
+  assert.equal(thickAutoMm(15, 300), 20, "雙料磚夠高時下限蓋過預設");
   assert.equal(thickAutoMm(10, 300), 20);
   assert.equal(thickAutoMm(10, 600), 40);
   assert.equal(thickAutoMm(20, 150), 20, "四料預設 20 比下限厚就照預設（#40）");
@@ -97,6 +100,8 @@ const {
   assert.match(body("document.getElementById('tIn').onchange"), /THICK_MAX_MM/, "厚度欄沒用共用上限");
   const sync = body("function ptThickSync(");
   assert.match(sync, /dflt=PT_THICK_DEFAULT\[slotCount\]/, "自動值沒疊在料數預設上");
+  assert.match(html, /const PT_THICK_DEFAULT=\{2:15, 4:20\};/, "料數預設厚度不是雙料 15、四料 20");
+  assert.match(fs.readFileSync(path.join(__dirname, "../resources/web/phototile/cli.html"), "utf8"), /S\.thickAutoMm\(15, x\)/, "一道指令的雙料厚度沒跟工作室一致");
   assert.match(sync, /if\(!ptThickUserSet\) params\.thick=S\.thickAutoMm\(dflt, params\.height\)/, "沒自己改時厚度沒跟著自動值");
   assert.match(sync, /S\.thickNote\(\{userSet:ptThickUserSet, thickMm:params\.thick, defaultMm:dflt, heightMm:params\.height\}\)/, "提醒沒用共用的 thickNote");
   assert.match(sync, /classList\.toggle\('warn',n\.warn\)/, "黃字沒接上 .sub.warn");

@@ -1380,7 +1380,7 @@ def normalize_fast_speed(proc, is_pacf=False, preserve_sparse_acceleration=False
 # ⚠️ **首層 40→80 是唯一有實機風險、而且切片驗不出來的一項。**
 #    全庫規則 `normalize_fast_speed` 明文「首層速度 `initial_layer_speed` 不動」（首層慢＝附著），
 #    本規則照 Eric 0912 的參數清單逐項照做 ⇒ **照片磚成為該慣例的唯一例外**。
-#    ✅ **已處理（Eric 2026-09-12 晚二裁）**：首層不跟著 ×2，明設 **60**（見 `PT_INITIAL_LAYER_SPEED`）。
+#    ✅ **已處理（Eric 2026-09-12 晚二裁）**：首層不跟著 ×2，明設 **60**，2026-12-29 再改 **30**（見 `PT_INITIAL_LAYER_SPEED`）。
 #    0912 那件實印用的是首層 80、Eric 回「品質還可以」，但他仍選保守值 60；再動要有新裁定。
 #
 # 只動「絕對值、且屬列印動作」的速度鍵；**百分比相對值一律不動**
@@ -1402,7 +1402,12 @@ PT_2X_SPEED_KEYS = (
 #   0912 那件實印（首層 80）Eric 回「目前列印的品質還可以」，但他仍選保守值。
 #   60 ＝ 範本 40 的 1.5×，落在「全庫慣例 40」與「×2 的 80」之間。
 #   ⚠️ 要再動這個值一定要有 Eric 新的一次裁定，不是實作者順手改。
-PT_INITIAL_LAYER_SPEED = "60"
+#   🆕 2026-12-29 Eric 改裁 60→30（牌 c-1229-T135-01）：同仁兩塊磚印到高處「連底邊離床」（磚先移位、洗料塔沒動）。
+PT_INITIAL_LAYER_SPEED = "30"
+
+# 照片磚底邊寬（Eric 2026-12-29，同上一牌）：5→10。磚只有 10～15 mm 厚、站著印，底邊是主要的附著面。
+#   ⚠ 不要再加寬：磚緣到洗料塔底邊只有 15 mm（工作室 gapMm），還要放得下間距 2 的 Skirt；10 是實切確認不碰塔的值。
+PT_BRIM_WIDTH = "10"
 
 PT_FUZZY = {"fuzzy_skin": "external", "fuzzy_skin_thickness": "0.3",
             "fuzzy_skin_point_distance": "0.8", "fuzzy_skin_first_layer": "0"}
@@ -2214,6 +2219,7 @@ def emit_phototile(mm_list, mac_list, proc_list, gm, gp):
         #   top/bottom_shell_layers 0→4（厚度鍵 0.8 不動，Orca 取層數與厚度較大者）。0% 填充 ⇒ 頂 4 層是內部橋接＋實心，中間照舊只有牆。
         d["top_shell_layers"] = "4"
         d["bottom_shell_layers"] = "4"
+        d["brim_width"] = PT_BRIM_WIDTH   # 5→10（Eric 2026-12-29，牌 c-1229-T135-01）
         # 檔名：照片磚自成一模式（Eric 2026-07-26 裁）⇒ `照片磚_機型(口徑)_檔名_時間_重量`。
         # ⚠ 照片磚製程從範本檔複製、**不走 filename_tpl()**，範本裡連主體都還是 0610 舊佔位符
         #   （{filament_type}_{total_weight_str}_{print_time_hm}）⇒ 這裡整條覆蓋才會真的跟上。

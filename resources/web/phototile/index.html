@@ -445,7 +445,7 @@
 </section>
 
 <script src="mesh_union.js?v=20261004"></script>   <!-- 🔴 改了 mesh_union.js 就要動這個版本字串，否則 WebView 會續用快取的舊模組（2026-08-22 實撞：新函式 not a function、工作室直接壞） -->
-<script src="size_ratio.js?v=20261007"></script>   <!-- 🔴 改了就要動版本字串 -->
+<script src="size_ratio.js?v=20261229"></script>   <!-- 🔴 改了就要動版本字串 -->
 <!-- C-2：頁面自建 3MF 鏈（build3mf）退役，非 embedded 開發路徑改直接呼叫同一支引擎（B1 的解） -->
 <script src="engine_protocol.js?v=20260804"></script>
 <script src="matlib.js?v=20261003"></script>   <!-- 材料庫（R6-14）；無依賴，要在 engine.js 之前載。🔴 改了 matlib.js 就要動版本字串（WebView 快取） -->
@@ -514,7 +514,7 @@ let ptSourceKind='', ptLastStyleJob=null;
 const AUTO_CELL_MM=0.05;                           // 內部自動高精度＝0.05mm（Eric 2026-07-19：格點跟上 0.05 層高，斜邊界才不出格點鋸齒/縫）；不暴露成使用者參數
 let params = { klevels:8,                        // 2026-09-07 平躺（疊色）移除：lh／layers／base／map／inv／orient 一併拆掉，工作室只有垂直混色
                nozzle:0.4,                        // 噴嘴口徑（mm）：水平最小色塊寬＝2×口徑（Eric 2026-07-19 定，縫隙根因）
-               width:100, height:75, thick:10,    // 垂直模式實體尺寸（mm）｜厚度＝換色清料空間（Eric 0815 裁 6→10）
+               width:100, height:75, thick:15,    // 垂直模式實體尺寸（mm）｜厚度＝換色清料空間（Eric 0815 裁 6→10；雙料 2026-12-29 再改 10→15 防倒）
                noiseMm:1.0,                       // 灰階平滑視窗＋小色塊門檻；0＝關閉
                pillar:true, pillarXY:20,          // 洗料柱（Eric 2026-07-06：取代換料塔，全料同出；只設 XY——層高歸切片器）。🆕 2026-08-22 Eric 令預設 25→15：柱越粗越浪費料，實走後他直接在框裡打 15。⚠ 洗料量與截面積成正比，15²/25²＝36% ⇒ 換色殘料清得比以前少，若出現前一色帶到下一色，第一個要調回去的就是這個值。
                cycle:true, cycleLaps:null,        // WT 線 2026-09-08：每層循環洗料塔（預設開，取代洗料柱）；laps null＝依模式預設 dual 1／3、quad 深色 2／白 4（Eric 0910 兩段制，牌 c-0910-WT-10）
@@ -522,11 +522,11 @@ let params = { klevels:8,                        // 2026-09-07 平躺（疊色�
                p2aBlock:true,                    // P2A 正/背面禁縫 blocker（Eric 2026-08-22 裁「預設開」；理由見下）
                calibGen:true,                    // ④-2 用校正值決定色階（0914 Q3 甲救回 3fc1a61f2f 的功能；資料可疑時引擎護欄自動不套，見 engine.js calibGenLadder）
                calibStretch:true };               // 乙案：套表時把圖的明暗範圍壓進料的可印範圍再分階（0914：深灰料 L* 48 使三色巴哥中間階空掉）；待 Eric 裁，先做可關的預設開
-/* 厚度預設跟著料數：四料 20、雙料 10（Eric 2026-09-29 22:3x 裁，開發中清單 #40；原話「這個是 0.6 噴嘴，應該是要厚一點」）。
+/* 厚度預設跟著料數：四料 20、雙料 15（雙料原 10，Eric 2026-12-29 改 15：磚印到高處會倒。四料＝Eric 2026-09-29 22:3x 裁，開發中清單 #40；原話「這個是 0.6 噴嘴，應該是要厚一點」）。
    跟圈數 cycleLaps 同一個做法：使用者沒自己改過厚度＝料數一變就換成該料數的預設；改過就是他的值，換料數不蓋（EFF-09）。
    放在狀態區宣告：renderSlots() 在頁面初始化就會跑，晚宣告的 const／let 會踩到 TDZ。
    ⚠ 防倒下限（R9-11 Q4）疊在這個預設上面：ptThickSync()。 */
-const PT_THICK_DEFAULT={2:10, 4:20};
+const PT_THICK_DEFAULT={2:15, 4:20};
 let ptThickUserSet=false;
 /* P2A 預設開的依據（2026-08-22 Eric 裁 A，把 0729 唯一未結的「預設開關」補上）：
    ①0729 gcode 量化定讞——磚縫點 5,460，合法集合 100%（交界 99.9%＋側窄面 fallback 0.1%）、
@@ -1690,8 +1690,8 @@ function updateSizeInfo(){
     const ratio=srcBitmap ? `原圖 ${srcBitmap.width}×${srcBitmap.height}` : '載入圖片後';
     el.classList.toggle('warn',!sizeAspectLocked);
     el.textContent=sizeAspectLocked
-      ? `${ratio}；改寬或高，另一邊會自動等比例換算，不會變形。厚度＝換色清料空間（四料預設 20、雙料 10 mm）`
-      : `⚠ 已解除比例鎖定；寬高比例不同時，照片磚會變形。厚度＝換色清料空間（四料預設 20、雙料 10 mm）`;
+      ? `${ratio}；改寬或高，另一邊會自動等比例換算，不會變形。厚度＝換色清料空間（四料預設 20、雙料 15 mm）`
+      : `⚠ 已解除比例鎖定；寬高比例不同時，照片磚會變形。厚度＝換色清料空間（四料預設 20、雙料 15 mm）`;
   }
   const pe=document.getElementById('pillarInfo');
   if(pe) pe.textContent=params.pillar
@@ -1731,7 +1731,7 @@ document.getElementById('tIn').onchange=e=>{
 };
 /* 厚度自動值＋提醒（#40＋AIP 刀 2）：沒自己改＝max(料數預設, 防倒下限)；算式與文案在 size_ratio.js */
 function ptThickSync(){
-  const S=window.PingPhotoTileSize, dflt=PT_THICK_DEFAULT[slotCount]||10;
+  const S=window.PingPhotoTileSize, dflt=PT_THICK_DEFAULT[slotCount]||15;
   if(!ptThickUserSet) params.thick=S.thickAutoMm(dflt, params.height);
   const el=document.getElementById('tIn'); if(el) el.value=params.thick;
   const info=document.getElementById('thickInfo'); if(!info) return;
@@ -2635,7 +2635,7 @@ if(window.PhotoTileMatFlow) PhotoTileMatFlow.mount({
 });
 /* AIP 刀 4：複製提示詞流程（aiflow.js）的轉接物件——畫面與規則住那邊；這裡只交「頁面的狀態怎麼讀、收圖之後怎麼做」。 */
 const ptMatInfo=md=>window.PhotoTileMatFlow ? PhotoTileMatFlow.info(md) : null;
-const ptThickAuto=h=>PingPhotoTileSize.thickAutoMm(PT_THICK_DEFAULT[slotCount]||10, h);
+const ptThickAuto=h=>PingPhotoTileSize.thickAutoMm(PT_THICK_DEFAULT[slotCount]||15, h);
 if(window.PhotoTileAiFlow) PhotoTileAiFlow.mount({
   lib:()=>STYLE_LIB, styleById:ptStyleById, tones:ptTones, minTile:ptMinTile, matInfo:ptMatInfo,
   levelCap:md=>{ const i=ptMatInfo(md); return i ? i.cap : 8; }, colors:md=>{ const i=ptMatInfo(md); return i ? i.colors : null; },
