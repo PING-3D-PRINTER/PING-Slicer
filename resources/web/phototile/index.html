@@ -385,7 +385,7 @@
            四個開關固定在預設（params）：交錯齒 關（0707 實印否決）／正背面禁縫區 開（0822 裁）／用實測顏色決定色階 開／明暗壓進可印範圍 開。
            引擎遇到可疑的校正資料本來就自動不套用（calibGenLadder 護欄），逃生門平常用不到。取代規格 R11-2 那張表的「收進進階」與發包單段 E「勾選項留著當逃生門」。 -->
       <!-- WT 線 2026-09-08：每層循環洗料塔（設計提案/照片磚循環洗料塔）。開啟＝舊洗料柱列收起（循環塔取代它）；
-           圈數：雙料＝唯讀自動（＝色階數＋1，K=2 特例 4；§12 R12-5），四料＝深色（料2+3+4 同時擠）／白色兩欄手動（Eric 2026-09-10 兩段制）。 -->
+           圈數：雙料＝唯讀自動（＝實際色數＋2，K=2 特例 4；§12 R12-5、R12-12），四料＝深色（料2+3+4 同時擠）／白色兩欄手動（Eric 2026-09-10 兩段制）。 -->
       <div class="row" id="cycleRow"><label>循環洗料</label>
         <label style="min-width:0; font-weight:400"><input type="checkbox" id="cycleOn" checked> 每層先洗深色料、最後用最淺料把噴頭清乾淨</label>
         <span id="cycleLaps" style="display:inline-flex; gap:8px; align-items:center; flex-wrap:wrap"></span>
@@ -566,7 +566,7 @@ let lastGenColours = 0;
    理由＝三支深色互相汙染不影響結果，分三段各洗一圈是白花料與時間；真正要洗乾淨的是最後那段白色，
    省下的圈數全給白（白 2→4 圈＝洗料量 2.2 倍，全塔每層總量只多 18%）。雙料維持 1／3 不動。 */
 /* 🔴 §12 R12-3／R12-4／R12-5（Eric 2026-09-14 裁「乙」、2026-09-16 補兩裁）：**雙料的塔圈數由色階數自動決定**，
-   使用者不再手改。公式＝色階數＋1（由內往外深→淺、最淺色佔最外兩圈）；**K=2 是特例、維持 4 圈**——那是唯一
+   使用者不再手改。公式＝色數＋2（R12-12；由內往外深→淺、第二淺的顏色兩圈、最淺色佔最外兩圈）；**K=2 是特例、維持 4 圈**——那是唯一
    實印驗證過且已隨 T044 出貨的組態，為了公式統一去動它不划算，省下的料也很少。
    為什麼非改唯讀不可（R12-5）：舊的手動欄位只要被改成不是 4，C++ 端 split_active() 就整個失效、**悄悄**退回
    「層首一趟整塔」＝白塊回來，而畫面上不會說。這正是 FBK 家族「不得靜默降級」要擋的形狀。
@@ -584,7 +584,7 @@ function usedColours(){
   return {n:Math.max(2,Math.min(8,Math.round(params.klevels)||2)), src:'klevels'};   /* 還沒有圖 */
 }
 function cycleTowerLaps(){ const n=usedColours().n;
-  return (window.PhotoTileEngine && PhotoTileEngine.lapsForColours) ? PhotoTileEngine.lapsForColours(n) : (n===2 ? 4 : n+1); }
+  return (window.PhotoTileEngine && PhotoTileEngine.lapsForColours) ? PhotoTileEngine.lapsForColours(n) : (n===2 ? 4 : n+2); }   /* R12-12（Eric 2026-12-30）：三色以上＝色數＋2 */
 function cycleDefaultLaps(){ return slotCount===4 ? [8,8] : [1,cycleTowerLaps()-1]; }   /* 四料 2/4→8/8（Eric 2026-09-10，配合塔加大到 35mm） */   // 雙料最內 1 圈深色、其餘全給最淺色（E0 2→3＝Eric 2026-09-09 實印裁「出塔不夠白」，牌 c-0910-WT-09）
 function cycleLaps(){ const d=cycleDefaultLaps(); if(slotCount!==4) return d;   /* 雙料＝自動，刻意不吃 params.cycleLaps */
   return (Array.isArray(params.cycleLaps)&&params.cycleLaps.length===d.length) ? params.cycleLaps : d; }
@@ -602,7 +602,7 @@ function renderCycleUI(){
               : u.src==='preview' ? `預覽估 ${u.n} 色；正式數字在產生時才定`
               :                     `色階數 ${u.n}（還沒有圖，先照設定估）`;
     box.innerHTML = `<span>共 <b>${laps.reduce((a,b)=>a+b,0)}</b> 圈</span>`
-                  + `<span style="color:#6F7773">自動決定（實際色數＋1）：${src}${u.n===2?'；2 色是特例，維持 4 圈':''}</span>`;
+                  + `<span style="color:#6F7773">自動決定（實際色數＋2）：${src}${u.n===2?'；2 色是特例，維持 4 圈':''}</span>`;
   }else{
     const names = ['深色（料2+3+4 同時）','白色（料1）'];
     box.innerHTML = names.map((n,i)=>`<span>${n} <input type="number" data-i="${i}" value="${laps[i]}" min="1" max="8" step="1" style="width:44px"> 圈</span>`).join('')
@@ -1704,7 +1704,7 @@ document.getElementById('levelsIn').onchange=e=>{
   const cap=Math.min(8, +e.target.max||8);   // 段 F：這組料最多做得出幾階（R6-7 附款；ptMatApply 寫進 max）——要更多階選不到
   params.klevels=Math.max(2,Math.min(cap,Math.round(+e.target.value)||cap));
   e.target.value=params.klevels;
-  if(typeof renderCycleUI==='function') renderCycleUI();   // R12-5：塔圈數＝色階數＋1，色階一變圈數欄就要跟著變
+  if(typeof renderCycleUI==='function') renderCycleUI();   // R12-5：塔圈數跟著色數走（R12-12：色數＋2），色階一變圈數欄就要跟著變
   queue();
 };
 document.getElementById('nozzleSel').onchange=e=>{

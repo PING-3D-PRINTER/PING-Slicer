@@ -1215,8 +1215,9 @@ function xmlEsc(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(
    ⇒ 輸出位元組逐位元相同（黃金閘門複驗把關）。hooks 缺席＝行為與原版完全一致。 */
 /* WT 線：循環塔開啟時寫進 3MF 物件層的六個切片器鍵（bbs_3mf 匯入時進 ModelObject::config → PrintObjectConfig）。 */
 /* 🔴 §12 R12-8（Eric 2026-09-20 裁）：塔圈數＝**實際色數**＋1，不是色階數＋1；K=2 照 R12-4 維持 4 圈。
-   一條式子兩個呼叫端：本引擎餵「真的切出來的零件數」、工作室餵「預覽用到的色數」——**式子只有這一份**。 */
-function lapsForColours(n){ const k=Math.max(2, n|0); return k===2 ? 4 : k+1; }
+   一條式子兩個呼叫端：本引擎餵「真的切出來的零件數」、工作室餵「預覽用到的色數」——**式子只有這一份**。
+   🆕 R12-12（Eric 2026-12-30「加 1 圈」）：三色以上改成色數＋2，多的那圈給第二淺的顏色（C++ build_split_roles 分配）。 */
+function lapsForColours(n){ const k=Math.max(2, n|0); return k===2 ? 4 : k+2; }
 
 /* 🔴 laps 以「真的切出來的零件數」為準，不吃 UI 送來的字串（R12-8）。
    為什麼不能信 UI：工作室是在**預覽解析度**上算色數的，預覽少算一色就會寫出「圈數 < 色數＋1」，

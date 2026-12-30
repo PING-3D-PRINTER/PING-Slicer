@@ -373,13 +373,22 @@ void Tower::build_split_roles()
             return;                                // 同亮度分不出誰淺誰深 ⇒ 不猜，照舊整塔
     // 由淺到深配圈（R12-9，Eric 2026-12-24「白色應該是要洗得多一點的。越深的顏色不用洗太多就過去了」）：
     // 其餘每色由外往內各一圈，**剩下的全歸最淺色、佔最外面**（圈數＝色數＋1 時就是最外兩圈；K=2 的 4 圈＝白 3 深 1）。
-    const int first_light = (int) scored.size();   // 最淺色最內那一圈的圈號（laps ≥ 色數＋1 ⇒ 至少兩圈）
+    // R12-12（Eric 2026-12-30 實印後裁）：**第二淺的顏色洗兩圈**。它緊接在純最淺色後面印，深料佔比又小，
+    // 深料要晚一段才出得來，只洗一圈時先印到的那塊會偏白。只在圈數夠時才多給（三色以上、總圈數 ≥ 色數＋2），
+    // 不夠就照 R12-9 每色一圈 ⇒ 最淺色永遠至少兩圈，舊專案檔（色數＋1 圈）的分法也不變。
+    const int second_extra = (scored.size() >= 3 && laps >= (int) scored.size() + 2) ? 1 : 0;
+    const int first_light  = (int) scored.size() + second_extra;   // 最淺色最內那一圈的圈號 ⇒ 至少兩圈
     std::vector<int> light_rings;
     for (int r = first_light; r <= laps; ++r)
         light_rings.push_back(r);
     m_split_roles.push_back({ scored.front().second, std::move(light_rings) });
-    for (size_t i = 1; i < scored.size(); ++i)
-        m_split_roles.push_back({ scored[i].second, { first_light - (int) i } });
+    for (size_t i = 1; i < scored.size(); ++i) {
+        const int ring = (int) (scored.size() - i);                // 最深色＝最內第 1 圈，往外依序變淺
+        std::vector<int> rings { ring };
+        if (i == 1 && second_extra > 0)
+            rings.push_back(ring + 1);
+        m_split_roles.push_back({ scored[i].second, std::move(rings) });
+    }
     std::ostringstream os;
     for (size_t i = 0; i < m_split_roles.size(); ++i) {
         os << (i ? " / " : "") << "T" << m_split_roles[i].first << " ring";
