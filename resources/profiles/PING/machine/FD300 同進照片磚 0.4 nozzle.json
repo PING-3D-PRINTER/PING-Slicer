@@ -126,24 +126,24 @@
         "5000"
     ],
     "machine_max_acceleration_extruding": [
-        "3000",
-        "3000"
+        "8000",
+        "8000"
     ],
     "machine_max_acceleration_retracting": [
-        "3000",
-        "3000"
+        "8000",
+        "8000"
     ],
     "machine_max_acceleration_travel": [
-        "3000",
-        "3000"
+        "8000",
+        "8000"
     ],
     "machine_max_acceleration_x": [
-        "3000",
-        "3000"
+        "8000",
+        "8000"
     ],
     "machine_max_acceleration_y": [
-        "3000",
-        "3000"
+        "8000",
+        "8000"
     ],
     "machine_max_acceleration_z": [
         "500",

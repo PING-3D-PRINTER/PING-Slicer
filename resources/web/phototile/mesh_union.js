@@ -761,6 +761,66 @@
     return countMinRunViolations(labels, w, h, 1, w, minCells);
   }
 
-  return { cleanIsolated, smoothLabelNoise, collectParts, buildLabelMesh, auditMesh,
+  /* 清掉貼著左右邊緣的細碎色塊（規格 §12 R12-17，Eric 2027-01-02；離線參考正本＝照片轉六階_20270101/edge.py）。
+     照片磚的側面會把圖的邊緣顏色整段印出來：正面一小塊＝側面一整條。
+     判準＝貼左邊或右邊、整塊深 ≤ depthMm、高 < heightMm 的同色連通塊（上下左右相連）→ 併入接觸邊最長的鄰色。
+     相鄰的碎塊各自併進旁邊「不是碎塊」的顏色；全被碎塊包住的等外面那塊併完再併。
+     🔑 一律整塊換成鄰色 ⇒ 任何一列、一欄的同色段只會變長或不變，前面守好的左右最小寬、上下最小高不會被破壞。 */
+  function mergeEdgeSpecks(labels, w, h, sx, sz, depthMm, heightMm) {
+    const out = new Uint8Array(labels);
+    const seen = new Uint8Array(w * h);               // 1＝看過；2＝要併掉的碎塊、還沒併
+    const maxW = Math.floor(depthMm / sx + 1e-9), maxH = Math.ceil(heightMm / sz - 1e-9) - 1;   // 深 ≤、高 <
+    let pending = [];
+    for (const x0 of (w > 1 ? [0, w - 1] : [0]))
+      for (let y0 = 0; y0 < h; y0++) {
+        const start = y0 * w + x0;
+        if (seen[start]) continue;
+        const v = labels[start], cells = [start];
+        let x1 = x0, x2 = x0, y1 = y0, y2 = y0, big = false;
+        seen[start] = 1;
+        for (let i = 0; i < cells.length && !big; i++) {
+          const c = cells[i], x = c % w, y = (c - x) / w;
+          for (const n of [x > 0 ? c - 1 : -1, x < w - 1 ? c + 1 : -1, y > 0 ? c - w : -1, y < h - 1 ? c + w : -1]) {
+            if (n < 0 || labels[n] !== v) continue;
+            if (seen[n]) { if (seen[n] === 3) big = true; continue; }
+            seen[n] = 1; cells.push(n);
+            const nx = n % w, ny = (n - nx) / w;
+            if (nx < x1) x1 = nx; else if (nx > x2) x2 = nx;
+            if (ny < y1) y1 = ny; else if (ny > y2) y2 = ny;
+            if (x2 - x1 + 1 > maxW || y2 - y1 + 1 > maxH) big = true;
+          }
+        }
+        // 3＝屬於大塊：同一塊從別的邊緣格再進來時馬上認得，不必重走
+        for (const c of cells) seen[c] = big ? 3 : 2;
+        if (!big) pending.push(cells);
+      }
+    let changed = 0, blobs = 0;
+    while (pending.length) {
+      const plan = [], wait = [];
+      for (const cells of pending) {
+        const touch = new Map();
+        const add = (n, len) => { if (seen[n] !== 2) touch.set(out[n], (touch.get(out[n]) || 0) + len); };
+        for (const c of cells) {
+          const x = c % w, y = (c - x) / w;
+          if (x > 0) add(c - 1, sz);
+          if (x < w - 1) add(c + 1, sz);
+          if (y > 0) add(c - w, sx);
+          if (y < h - 1) add(c + w, sx);
+        }
+        let best = -1, bestLen = 0;
+        for (const [k, len] of touch) if (len > bestLen + 1e-9 || (Math.abs(len - bestLen) <= 1e-9 && k < best)) { best = k; bestLen = len; }
+        if (best < 0) wait.push(cells); else plan.push([cells, best]);
+      }
+      if (!plan.length) break;                        // 整張圖都是碎塊（極小的磚）：不動
+      for (const [cells, k] of plan) {
+        for (const c of cells) { out[c] = k; seen[c] = 1; }
+        changed += cells.length; blobs++;
+      }
+      pending = wait;
+    }
+    return { labels: out, changedPixels: changed, mergedBlobs: blobs };
+  }
+
+  return { cleanIsolated, smoothLabelNoise, collectParts, buildLabelMesh, auditMesh, mergeEdgeSpecks,
     enforceMinHorizontalWidth, enforceMinVerticalHeight, snapRowsToBands, openLabelsMinWidth, countMinWidthViolations, countMinHeightViolations };
 });

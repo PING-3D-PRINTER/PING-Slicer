@@ -58,6 +58,8 @@ public:
     // Orca: set acceleration and jerk in one command for Klipper
     std::string set_accel_and_jerk(unsigned int acceleration, double jerk);
     std::string set_junction_deviation(double junction_deviation); 
+    // PING 照片磚（規格 §12 R12-14）：額外的加速度上限，跟機型上限取較小者；0＝不限制。只有照片磚的塔底那幾層會設。
+    void        set_ping_acceleration_cap(unsigned int cap) { m_ping_acceleration_cap = cap; }
     std::string set_pressure_advance(double pa) const;
     std::string disable_pressure_advance() const;
     std::string set_input_shaping(char axis, float damp, float freq, std::string type) const;
@@ -144,6 +146,7 @@ public:
     // Limit for setting the acceleration, to respect the machine limits set for the Marlin firmware.
     // If set to zero, the limit is not in action.
     unsigned int    m_max_acceleration;
+    unsigned int    m_ping_acceleration_cap{ 0 };   // 見 set_ping_acceleration_cap()
     double          m_max_jerk_x;
     double          m_max_jerk_y;
     double          m_last_jerk;

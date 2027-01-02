@@ -93,6 +93,9 @@ public:
     bool                                            has_fuzzy_skin = false;
     bool                                            has_fuzzy_hole = false;
     std::unordered_map<FuzzySkinConfig, ExPolygons> regions_by_fuzzify;
+    // PING 照片磚（規格 §12 R12-15）：有給＝絨毛只加在離這個輪廓半條外牆以內的牆（＝整層合起來的外表面），
+    // 零件與零件的交界不加。nullptr＝照舊，每個零件自己的外牆都加。
+    const ExPolygons                               *ping_fuzzy_surface = nullptr;
     
     PerimeterGenerator(
         // Input:

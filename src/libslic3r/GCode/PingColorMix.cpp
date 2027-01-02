@@ -696,5 +696,49 @@ int defer_in_retract_state(const std::string& gcode, std::string& out, DeferSetR
     return st.deferred + st.deferred_mix;
 }
 
+const char* const kTwoLapMarker = "; PING photo-tile two-lap tower";
+
+int flush_unretract_before_mix(const std::string& gcode, std::string& out)
+{
+    out.clear();
+    if (gcode.find(kTwoLapMarker) == std::string::npos) {
+        out = gcode;
+        return 0;
+    }
+    out.reserve(gcode.size() + gcode.size() / 256);
+    int         added = 0;
+    std::string ratio;                 // 目前的比例（M6051／M6052 那行，不含註解）
+    bool        pending = false;       // 剛 G11、還沒擠料也還沒停頓
+    size_t      start = 0;
+    while (start < gcode.size()) {
+        const size_t nl  = gcode.find('\n', start);
+        const size_t end = nl == std::string::npos ? gcode.size() : nl + 1;
+        std::string  cmd = gcode.substr(start, end - start);
+        cmd              = trim(cmd.substr(0, cmd.find(';')));
+        if (cmd == "G11")
+            pending = true;
+        else if (cmd == "G10")
+            pending = false;
+        else if (cmd.compare(0, 4, "G4 P") == 0 || cmd.compare(0, 4, "G4 S") == 0) {
+            if (std::atof(cmd.c_str() + 4) * (cmd[3] == 'S' ? 1000. : 1.) >= 30.)   // 別人寫的短停頓（例 G4 P1）不算數
+                pending = false;
+        }
+        else if (cmd.compare(0, 6, "M6051 ") == 0 || cmd.compare(0, 6, "M6052 ") == 0) {
+            // 第一次設比例之前（ratio 空）回填的料不屬於任何一段，不用停
+            if (pending && !ratio.empty() && cmd != ratio) {
+                out += "G4 P30 ; flush unretract before ratio change\n";
+                ++added;
+                pending = false;
+            }
+            ratio = cmd;
+        } else if (pending && cmd.size() > 2 && cmd[0] == 'G' && (cmd[1] == '1' || cmd[1] == '2' || cmd[1] == '3') && cmd[2] == ' ' &&
+                   cmd.find(" E") != std::string::npos)
+            pending = false;           // 已經開始擠料
+        out.append(gcode, start, end - start);
+        start = end;
+    }
+    return added;
+}
+
 } // namespace PingMix
 } // namespace Slic3r

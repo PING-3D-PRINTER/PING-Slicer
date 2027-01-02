@@ -1624,6 +1624,25 @@ void PrintConfigDef::init_fff_params()
     def->mode = comDevelop;
     def->set_default_value(new ConfigOptionFloat(11.));
 
+    // 第八個（Eric 2027-01-02「照建議，排進去」，規格 §12 R12-13）：塔底約 2 mm 以上改成固定兩圈、各色分段洗，換白前深料先退。
+    // 預設 0＝關 ⇒ 沒有這個鍵的舊 3MF 照原本的圈數與順序切，輸出不變。由工作室在驗過的組合才寫 2。
+    def = this->add("ping_pt_cycle_upper_laps", coInt);
+    def->label = L("PING cycle tower upper laps");
+    def->category = L("PING");
+    def->tooltip = L("Number of tower laps above the solid base (about 2 mm). 2 = two laps shared by the colours of the layer, with the dark channel pulled back before white. 0 = same laps at every height.");
+    def->min = 0;
+    def->max = 2;
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionInt(0));
+
+    // 照片磚顏色交界不做絨毛（Eric 2027-01-02，規格 §12 R12-15）：每個顏色是獨立零件，原本交界的牆也被當外牆抖。
+    def = this->add("ping_pt_fuzzy_surface_only", coBool);
+    def->label = L("PING fuzzy skin on the object surface only");
+    def->category = L("PING");
+    def->tooltip = L("Apply fuzzy skin only where a wall lies on the outer surface of the whole object. Walls between two touching parts stay smooth.");
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionBool(false));
+
     // PING 角落固定塊（CFB 線 2026-09-21）——逐零件旗標，由「新增角落固定塊」寫進零件設定、不在 UI 露出（comDevelop）。
     def = this->add("ping_keep_clear_of_parts", coBool);
     def->label = L("PING keep clear of other parts");

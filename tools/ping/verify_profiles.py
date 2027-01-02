@@ -409,6 +409,8 @@ def _accel_capped(rule_value, cap):
         return rule_value
 
 
+PT_FAST_PROC = "0.2mm @FD300 同進照片磚 (0.4)"   # 加速度 8000 的唯一一支製程（2027-01-02，照片磚規格 §12 R12-14）
+FD300_PT_FAST_SEEN = []       # 上面那支製程＋它的機器檔各射到一次
 FD300_SHEET_ACCEL_SEEN = []   # 檢查 10-b 射到幾支（0 支＝改名後判準失效，下面會叫）
 for name, (kind, d) in presets.items():
     if kind == "machine_model":
@@ -497,7 +499,13 @@ for name, (kind, d) in presets.items():
             #   這個值在 Klipper 模式下會夾 gcode 裡所有 ACCEL=，不是只影響時間預估。
             if re.match(r"FD300( |$)", name) and not name.startswith("FD300 Pro"):
                 A = "3000"
-                FD300_SHEET_ACCEL_SEEN.append(name)
+                # 10-b 例外（Eric 2027-01-02 核准；照片磚規格 §12 R12-14，牌 c-0102-PT2L-01）：
+                #   FD300 同進照片磚 0.4 配兩圈洗料塔＝8000。只有這一支，0.6 與其他變體維持 3000。
+                if name == "FD300 同進照片磚 0.4 nozzle":
+                    A = "8000"
+                    FD300_PT_FAST_SEEN.append(name)
+                else:
+                    FD300_SHEET_ACCEL_SEEN.append(name)
             for key, value in (("machine_max_speed_x", [V, V]), ("machine_max_speed_y", [V, V]),
                                ("machine_max_acceleration_x", [A, A]), ("machine_max_acceleration_y", [A, A]),
                                ("machine_max_acceleration_extruding", [A, A]),
@@ -661,6 +669,13 @@ for name, (kind, d) in presets.items():
             if " 高流量 @" in name:
                 expected["sparse_infill_acceleration"] = "2000"
                 expected["travel_acceleration"] = "2000"
+            # FD300 同進照片磚 0.4（Eric 2027-01-02 核准；照片磚規格 §12 R12-14）：加速度 8000、內牆與實心補到流量上限
+            if name == PT_FAST_PROC:
+                expected.update({"default_acceleration": "8000", "travel_acceleration": "8000",
+                                 "inner_wall_speed": "170", "internal_solid_infill_speed": "170",
+                                 "initial_layer_acceleration": "500", "top_surface_acceleration": "800",
+                                 "bridge_acceleration": "750"})
+                FD300_PT_FAST_SEEN.append(name)
             # PA-CF 專屬製程（Eric 2026-08-26 裁）：接縫固定藏背面＝材料特例。
             # 全庫 aligned 的斷言對這 6 支改要求 back，**閘門沒關**——寫錯值一樣會被抓。
             if " PA-CF " in name or " PA-CF@" in name:
@@ -843,7 +858,7 @@ for name, (kind, d) in presets.items():
                 if d.get(key) != value:
                     err(f"[洗料塔錐體 0729] {name}: {key}={d.get(key)!r}, expected {value!r}")
             # 內外牆加速度 0729（Eric「表面品質與穩定性」）：全機型 1500；Classic 維持 Marlin 隔離 0
-            _wall_acc = "0" if _cls_proc else "1500"
+            _wall_acc = "0" if _cls_proc else "8000" if name == PT_FAST_PROC else "1500"
             for key in ("outer_wall_acceleration", "inner_wall_acceleration"):
                 if _FAST_PROC_TOKEN in name:
                     # 高速製程刻意放寬（Eric 1008）：只要求不超過機台加速度上限 5000
@@ -1470,8 +1485,11 @@ print(f"高流量同進預擠線：4 條 {_sp4_n} 支｜範圍外同進機維持
 
 # 檢查 10-b 射程（c-1109-FDA-01）：鈑金框 FD300 系＝本體／同進／單料頭／關門 各 3 口徑＋同進照片磚 2 口徑＝14 支。
 #   數字不對＝有人改名或加刪變體，判準可能已經沒射到該擋的機型（0 支時檢查 10-b 等於不存在）。
-if len(FD300_SHEET_ACCEL_SEEN) != 14:
-    err(f"[鈑金框 FD300 加速度 3000 射程] 應恰 14 支機器檔，實得 {len(FD300_SHEET_ACCEL_SEEN)}：{sorted(FD300_SHEET_ACCEL_SEEN)}")
+#   2027-01-02：同進照片磚 0.4 移出（改 8000）⇒ 14→13，移出的那支由下面 FD300_PT_FAST_SEEN 看著。
+if sorted(FD300_PT_FAST_SEEN) != sorted(["FD300 同進照片磚 0.4 nozzle", PT_FAST_PROC]):
+    err(f"[照片磚 8000 射程] 應恰 1 支機器檔＋1 支製程，實得 {FD300_PT_FAST_SEEN}")
+if len(FD300_SHEET_ACCEL_SEEN) != 13:
+    err(f"[鈑金框 FD300 加速度 3000 射程] 應恰 13 支機器檔，實得 {len(FD300_SHEET_ACCEL_SEEN)}：{sorted(FD300_SHEET_ACCEL_SEEN)}")
 print(f"鈑金框 FD300 系加速度上限 3000（c-1109-FDA-01）：{len(FD300_SHEET_ACCEL_SEEN)} 支機器檔")
 # 製程加速度不超過機型上限（c-1116-QA-01）的射程自查：總守衛一支都沒射到、或沒有任何一鍵貼著上限＝判準可能失效。
 #   另釘回報中心 #247 的原案例：FD300 同進 0.4 的標準製程，稀疏填充／空駛加速度必須是機型上限 3000（規則值 5000）。

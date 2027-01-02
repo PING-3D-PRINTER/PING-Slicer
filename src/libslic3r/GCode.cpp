@@ -13,6 +13,7 @@
 #include "GCode/Thumbnails.hpp"
 #include "GCode/WipeTower.hpp"
 #include "GCode/PingCycleTower.hpp"
+#include "GCode/PingDeltaReach.hpp"
 #include "ShortestPath.hpp"
 #include "Print.hpp"
 #include "Utils.hpp"
@@ -3291,6 +3292,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
             std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>> layers_to_print = collect_layers_to_print(print);
             // PING 照片磚循環洗料塔（WT 線）：物件開了 ping_pt_cycle 才建；放不下／設定壞＝fail loud，不輸出沒有塔的 G-code
             m_ping_cycle.reset();
+            m_ping_dark_pulled  = false;
+            m_ping_detour_layer = {};
             if (PingCycle::enabled_for(print)) {
                 std::string why;
                 m_ping_cycle = PingCycle::create(print, why);
@@ -4298,17 +4301,33 @@ std::string GCode::ping_cycle_tower_layer(const Print& print, const std::vector<
     const PingCycle::LayerGeometry& g = m_ping_cycle->geometry_for(layer_height, first_layer);
     if (!g.problem.empty())
         throw Slic3r::SlicingError(std::string("PING photo-tile cycle tower: ") + g.problem);
-    m_ping_cycle_origin = m_origin;   // 同層後面的每色進塔（ping_cycle_tower_visit）都用這個原點
+    // 塔座標是盤面絕對座標 ⇒ 進塔前原點歸零、離塔換回。T136 以前直接沿用上一層最後那顆物件的原點：
+    // 磚不在盤中央時，第 2 層起整座塔會平移一個磚的偏移量，跟第一層的塔底錯開（2027-01-02 反審抓到、實切證實）。
+    const Vec2d model_origin = m_origin;
+    m_ping_cycle_origin      = Vec2d::Zero();
+    this->set_origin(m_ping_cycle_origin);
 
     std::string gcode;
     { std::ostringstream os; os << "; PING photo-tile cycle tower begin z=" << print_z << "\n"; gcode += os.str(); }
+    if (first_layer && m_ping_cycle->two_laps_enabled())
+        gcode += std::string(PingMix::kTwoLapMarker) + "\n";   // 整個檔的記號：再矮的磚（全在塔底範圍）回填後也要停 30 ms
     // 塔速＝外牆速度、但流量不超過塔自己的上限（Eric 2026-09-30 #39，見 Tower::tower_speed）
-    const double speed = m_ping_cycle->tower_speed(print.default_region_config().outer_wall_speed.value, g.mm3_per_mm);
+    const double wall_speed = print.default_region_config().outer_wall_speed.value;
+    const bool   two_laps   = m_ping_cycle->two_laps_at(print_z);
+    double       speed      = two_laps ? m_ping_cycle->two_lap_speed(wall_speed, g.mm3_per_mm, print_z) : m_ping_cycle->tower_speed(wall_speed, g.mm3_per_mm);
+    if (m_layer_index == 1 && m_ping_cycle->two_laps_enabled())
+        speed = std::min(speed, PingCycle::kSecondLayerMaxSpeed);      // 塔底第 2 層放慢，黏牢再加速（R12-13）
     // 🔴 每色進塔（Eric 2026-09-14 Q1「做」，牌 c-0914-PTI-01）：層首只洗本層**第一個顏色**的圈，其餘顏色到
     // process_layer 換料迴圈裡、各自開印前才進塔（ping_cycle_tower_visit）。第 0 層（brim 層）照舊整塔——
     // 實印證實有效的 B 檔同樣沒動第 0 層；split 不適用（四料／圈數不夠分＝少於色數＋1）也照舊整塔。
     const auto plan = first_layer ? PingCycle::SplitPlan() : m_ping_cycle->split_plan(layer_tools.extruders);
-    if (!plan.visits.empty()) {
+    if (two_laps && !plan.visits.empty()) {
+        // 兩圈塔（R12-13）：補洗色（有的話）接本層第一色，其餘顏色在各自開印前進塔（ping_cycle_tower_visit）
+        const auto visits = this->ping_cycle_two_lap_plan(g, plan);
+        gcode += std::string(PingMix::kTwoLapMarker) + "\n";
+        for (size_t i = 0; i < visits.size() && i < (plan.refill_tool >= 0 ? 2u : 1u); ++i)
+            gcode += this->ping_cycle_two_lap_visit(g, layer_height, speed, visits[i]);
+    } else if (!plan.visits.empty()) {
         // 🔴 R12-7 補洗（Eric 2026-09-19 定原則、09-20 裁 Q1～Q5）：本層印不到、但它那支料整層都洗不到的顏色，
         // 用它 R12-1 的原圈位在**層首先洗一趟**（總圈數不變），洗完才洗本層第一色。
         // 沒有它的話，整層純深灰時 4 圈會全給深灰 ⇒ 白料連續零流量（0919 實印第 1～214 層＝約一小時）。
@@ -4355,6 +4374,7 @@ std::string GCode::ping_cycle_tower_layer(const Print& print, const std::vector<
             gcode += it->second + " ; PING photo-tile cycle exit -> T" + std::to_string(first_tool) + "\n";
     }
     gcode += "; PING photo-tile cycle tower end\n";
+    this->set_origin(model_origin);
     return gcode;
 }
 
@@ -4380,14 +4400,23 @@ std::string GCode::ping_cycle_tower_visit(const Print& print, const std::vector<
     const PingCycle::LayerGeometry& g = m_ping_cycle->geometry_for(layer_height, false);
     if (!g.problem.empty())
         throw Slic3r::SlicingError(std::string("PING photo-tile cycle tower: ") + g.problem);
-    const double speed = m_ping_cycle->tower_speed(print.default_region_config().outer_wall_speed.value, g.mm3_per_mm);   // 同層首那趟（#39）
+    const double wall_speed = print.default_region_config().outer_wall_speed.value;
+    const bool   two_laps   = m_ping_cycle->two_laps_at(print_z);
+    double       speed      = two_laps ? m_ping_cycle->two_lap_speed(wall_speed, g.mm3_per_mm, print_z) : m_ping_cycle->tower_speed(wall_speed, g.mm3_per_mm);   // 同層首那趟（#39）
+    if (m_layer_index == 1 && m_ping_cycle->two_laps_enabled())
+        speed = std::min(speed, PingCycle::kSecondLayerMaxSpeed);
 
     std::string gcode;
     { std::ostringstream os; os << "; PING photo-tile cycle tower visit begin T" << extruder_id << " z=" << print_z << "\n"; gcode += os.str(); }
     // 塔座標是列印板絕對座標，照層首那趟的原點畫；set_origin 會同步平移 last_pos／wipe 路徑，換回來不影響模型段
     const Vec2d model_origin = m_origin;
     this->set_origin(m_ping_cycle_origin);
-    gcode += this->ping_cycle_split_rings(g, layer_height, speed, extruder_id, it->second);
+    if (two_laps) {
+        for (const PingCycle::TwoLapVisit& v : this->ping_cycle_two_lap_plan(g, plan))
+            if (v.tool == extruder_id)
+                gcode += this->ping_cycle_two_lap_visit(g, layer_height, speed, v);
+    } else
+        gcode += this->ping_cycle_split_rings(g, layer_height, speed, extruder_id, it->second);
     this->set_origin(model_origin);
     gcode += "; PING photo-tile cycle tower visit end\n";
     return gcode;
@@ -4424,6 +4453,146 @@ std::string GCode::ping_cycle_split_rings(const PingCycle::LayerGeometry& g, flo
         gcode += this->retract();
     }
     return gcode;
+}
+
+// ── 兩圈塔（規格 §12 R12-13，Eric 2027-01-02 核准；.52 實印兩塊驗過）──────────────────────────────────────
+// 一層所有顏色（補洗色排第一、其餘照列印順序）在兩圈上的路徑。層首與後面每一趟都由同一個 plan 算 ⇒ 各段剛好首尾相接。
+std::vector<PingCycle::TwoLapVisit> GCode::ping_cycle_two_lap_plan(const PingCycle::LayerGeometry& g, const PingCycle::SplitPlan& plan) const
+{
+    std::vector<unsigned int> tools;
+    if (plan.refill_tool >= 0)
+        tools.push_back((unsigned int) plan.refill_tool);
+    for (const auto& v : plan.visits)
+        tools.push_back(v.first);
+    auto visits = m_ping_cycle->two_lap_visits(g, tools, m_layer_index);
+    if (visits.size() != tools.size())
+        throw Slic3r::SlicingError("PING photo-tile cycle tower: cannot share two laps between " + std::to_string(tools.size()) + " colours");
+    return visits;
+}
+
+// 一個顏色的一趟：回抽→空跑→回填→換比例→（換成純白或離開純白時）退推→內圈一段接外圈一段→回抽。
+// 換比例一律在回填之後（0910 規則，同 ping_cycle_split_rings）。
+std::string GCode::ping_cycle_two_lap_visit(const PingCycle::LayerGeometry& g, float layer_height, double speed, const PingCycle::TwoLapVisit& visit)
+{
+    ExtrusionPath path(erWipeTower, g.mm3_per_mm, g.width, layer_height);
+    path.polyline = visit.path;
+    std::string gcode = this->retract();
+    m_avoid_crossing_perimeters.use_external_mp_once();
+    gcode += this->travel_to(path.first_point(), erWipeTower, "move to PING cycle tower");
+    gcode += this->unretract();
+    auto pit = m_ping_cycle->palette().find((int) visit.tool);
+    if (pit != m_ping_cycle->palette().end()) {
+        gcode += pit->second + " ; PING photo-tile cycle split T" + std::to_string(visit.tool) + " two laps\n";
+        gcode += this->ping_cycle_wash_swap(pit->second);
+    }
+    gcode += this->extrude_path(path, "PING cycle tower", speed);
+    gcode += this->retract();
+    return gcode;
+}
+
+// 換成純白之前：深料退 2 mm、白料補 2 mm（分兩次）；之後第一次用到深料時反向做回來。
+// 原因＝停著不擠的深料會被經過的白料一路帶出去，白色塊要很久才乾淨；退回去，交界就離開白料的流道。
+// 兩支料一退一推 ⇒ 噴頭裡的總量不變。換比例前後各停 30 ms，讓機台把上一段的料算在對的比例上。
+std::string GCode::ping_cycle_wash_swap(const std::string& recipe_cmd)
+{
+    const bool to_white = PingCycle::is_pure_light_recipe(recipe_cmd);
+    if (to_white == m_ping_dark_pulled)
+        return std::string();
+    m_ping_dark_pulled = to_white;
+    constexpr int    steps = 2;
+    constexpr double total = 2.;          // mm，耗材長度
+    constexpr double step  = total / steps;
+    const std::string light = PingCycle::recipe_for("dual", { 0 }), dark = PingCycle::recipe_for("dual", { 1 });
+    // 絕對 E 模式（照片磚機型都是相對 E，這裡只是不寫錯）：退到 E-step 再回到原值
+    const double base = m_config.use_relative_e_distances.value || m_writer.filament() == nullptr ? 0. : m_writer.filament()->E();
+    auto line = [](double e) { char b[48]; snprintf(b, sizeof(b), std::abs(e) == 1. ? "G1 E%.0f F1800\n" : "G1 E%.5f F1800\n", e); return std::string(b); };
+    const std::string wait = "G4 P30\n";
+    std::ostringstream os;
+    os << "; PING wash swap " << (to_white ? "engage: dark -" : "restore: dark +") << total << "\n";
+    for (int i = 0; i < steps; ++i) {
+        os << wait << (to_white ? dark : light) << "\n" << wait << line(base - step);
+        os << wait << (to_white ? light : dark) << "\n" << wait << line(m_config.use_relative_e_distances.value ? step : base);
+    }
+    os << wait << recipe_cmd << "\n";
+    return os.str();
+}
+
+// 印純白前的長空走：直接跨過前一層的深色，會把深色沾到白色塊上 ⇒ 改從磚外側 3 mm 繞（R12-14）。
+// 條件照手工檔 mkb2.py：單段空走 >8 mm、落點在磚上、跨過前一層深色零件的 X 範圍 >0.5 mm。
+bool GCode::ping_cycle_detour(Polyline& travel, ExtrusionRole role)
+{
+    if (!m_ping_cycle || !m_ping_cycle->two_laps_enabled() || role == erWipeTower || travel.size() < 2 || m_nominal_z <= 0.5 ||
+        m_layer == nullptr || m_layer->lower_layer == nullptr || m_writer.filament() == nullptr)
+        return false;
+    auto pit = m_ping_cycle->palette().find((int) m_writer.filament()->id());
+    if (pit == m_ping_cycle->palette().end() || !PingCycle::is_pure_light_recipe(pit->second))
+        return false;
+    PingDetourLayer& c = m_ping_detour_layer;
+    if (c.layer != m_layer) {
+        c.layer = m_layer;
+        c.tile  = get_extents(m_layer->lslices);
+        c.dark_x.clear();
+        for (const LayerRegion* region : m_layer->lower_layer->regions())
+            if (m_ping_cycle->is_dark_tool(region->region().config().wall_filament.value - 1))
+                for (const Surface& s : region->slices.surfaces) {
+                    const BoundingBox b = get_extents(s.expolygon);
+                    c.dark_x.emplace_back(b.min.x(), b.max.x());
+                }
+    }
+    const Point to = travel.points.back();
+    if (c.dark_x.empty() || !c.tile.defined || !c.tile.contains(to))
+        return false;
+    const coord_t slack = coord_t(scale_(0.5));
+    bool crosses = false;
+    for (size_t i = 1; i < travel.points.size() && !crosses; ++i) {
+        const Point& a = travel.points[i - 1];
+        const Point& b = travel.points[i];
+        if ((b - a).cast<double>().norm() <= scale_(8.))
+            continue;
+        const coord_t lo = std::min(a.x(), b.x()), hi = std::max(a.x(), b.x());
+        crosses = std::any_of(c.dark_x.begin(), c.dark_x.end(), [&](const std::pair<coord_t, coord_t>& d) { return d.second > lo + slack && d.first < hi - slack; });
+    }
+    if (!crosses)
+        return false;
+    const Point   from   = travel.points.front();
+    const Point   mid    = c.tile.center();
+    const coord_t margin = coord_t(scale_(3.));
+    // 從哪一側繞：起點偏哪側就走哪側；起點幾乎在中線上就看落點
+    const coord_t off  = std::abs(from.y() - mid.y()) > scale_(1.) ? from.y() - mid.y() : to.y() - mid.y();
+    const coord_t back = c.tile.max.y() + margin, front = c.tile.min.y() - margin;
+    auto route = [&](coord_t side) {
+        Points pts { from };
+        if (c.tile.contains(from))
+            pts.emplace_back(from.x(), side);                               // 磚上 → 先垂直離開磚面
+        else if (from.x() > c.tile.max.x())
+            pts.emplace_back(c.tile.max.x() + margin, side);                // 從右邊的塔來 → 先到磚的右前（後）角外
+        else if (from.x() < c.tile.min.x())
+            pts.emplace_back(c.tile.min.x() - margin, side);
+        pts.emplace_back(to.x(), side);
+        pts.push_back(to);
+        return pts;
+    };
+    // 繞路點要在盤面內，也要在這台 delta 抬升後那個高度搆得到的圈內（越高越小）；不行就換另一側，兩側都不行照原路
+    const Polygon                   area  = Polygon::new_scale(m_config.printable_area.values);
+    const Vec2d                     mid_p = BoundingBoxf(m_config.printable_area.values).center();
+    const PingDeltaReach::Geometry* geo   = PingDeltaReach::find(m_config.printer_model.value);
+    const double reach = geo == nullptr ? std::numeric_limits<double>::max() : PingDeltaReach::reach_at(*geo, m_nominal_z + EXTRUDER_CONFIG(z_hop));
+    auto reachable = [&](const Points& pts) {
+        for (size_t i = 1; i + 1 < pts.size(); ++i) {
+            const Vec2d p = this->point_to_gcode(pts[i]) - m_writer.get_xy_offset().cast<double>();   // 盤面座標（多盤時物件是世界座標）
+            if (!area.contains(Point(scale_(p.x()), scale_(p.y()))) || (p - mid_p).norm() > reach)
+                return false;
+        }
+        return true;
+    };
+    Points pts = route(off > 0 ? back : front);
+    if (!reachable(pts)) {
+        pts = route(off > 0 ? front : back);
+        if (!reachable(pts))
+            return false;
+    }
+    travel.points = std::move(pts);
+    return true;
 }
 
 std::string GCode::generate_skirt(const Print &print,
@@ -4550,6 +4719,10 @@ LayerResult GCode::process_layer(
     //interface layer id is 0.
     bool                 first_layer   = (layer.id() == 0 && abs(layer.bottom_z()) < EPSILON);
     m_writer.set_is_first_layer(first_layer);
+    // PING 照片磚（規格 §12 R12-14）：塔底還沒長起來的那幾層，整層加速度不超過 5000；以上照製程。
+    // 沒有循環塔、或製程本來就不超過 5000 的機型，這行沒有作用。
+    m_writer.set_ping_acceleration_cap(m_ping_cycle && m_ping_cycle->settings().mode == "dual" && print_z <= PingCycle::kBaseTopZ ?
+                                       (unsigned int) PingCycle::kBaseMaxAccel : 0);
     unsigned int         first_extruder_id = layer_tools.extruders.front();
 
     // Initialize config with the 1st object to be printed at this layer.
@@ -7298,6 +7471,13 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
     // Re-allow reduce_crossing_wall for the next travel moves
     m_avoid_crossing_perimeters.reset_once_modifiers();
 
+    // PING 照片磚兩圈塔（R12-14）：印白前不跨過前一層的深色；繞出磚外一定要回抽
+    const bool ping_detour = this->ping_cycle_detour(travel, role);
+    if (ping_detour) {
+        this->needs_retraction(travel, role, lift_type);    // 只為了讓抬升方式照新路徑決定
+        needs_retraction = true;
+    }
+
     // generate G-code for the travel move
     if (needs_retraction) {
         // ORCA: Fix scenario where wipe is disabled when avoid crossing perimeters was enabled even though a retraction move was performed.
@@ -7318,6 +7498,12 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
             // If state of use_external_mp_once was changed reset it to right value.
             if (used_external_mp_once)
                 m_avoid_crossing_perimeters.reset_once_modifiers();
+        }
+        // 回抽時的擦嘴會把起點移走（最多 5 mm），原本不到 8 mm 的空走可能因此變長 ⇒ 用實際起點再判一次。沒有兩圈塔時什麼都不做。
+        if (last_post_before_retract != this->last_pos() && m_ping_cycle && m_ping_cycle->two_laps_enabled()) {
+            if (!m_config.reduce_crossing_wall)
+                travel = Polyline { this->last_pos(), point };
+            this->ping_cycle_detour(travel, role);
         }
     } else {
         // Reset the wipe path when traveling, so one would not wipe along an old path.

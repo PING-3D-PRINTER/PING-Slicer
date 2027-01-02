@@ -11,6 +11,7 @@ add_executable(${_TEST_NAME}_tests
 	test_model.cpp
 	test_ping_memory_estimate.cpp
 	test_ping_raft_top.cpp
+	test_ping_two_lap.cpp
 	test_print.cpp
 	test_printgcode.cpp
 	test_printobject.cpp

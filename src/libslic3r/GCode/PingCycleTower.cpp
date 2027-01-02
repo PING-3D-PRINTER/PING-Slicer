@@ -230,6 +230,7 @@ std::unique_ptr<Tower> create(const Print& print, std::string& why)
     st.gap_mm  = (float) owner->config().ping_pt_cycle_gap.value;
     st.brim_mm = (float) owner->config().ping_pt_cycle_brim.value;
     st.max_flow = (float) owner->config().ping_pt_cycle_max_flow.value;
+    st.upper_laps = owner->config().ping_pt_cycle_upper_laps.value;
     std::map<int, std::string> palette;
     if (!collect_palette(print.model(), palette, why)) return nullptr;
 
@@ -313,7 +314,7 @@ std::unique_ptr<Tower> create(const Print& print, std::string& why)
 
     auto tower = std::make_unique<Tower>(st, palette, nozzle, center, size, behind);
     BOOST_LOG_TRIVIAL(info) << "PING photo-tile cycle tower: mode=" << st.mode << " laps=" << owner->config().ping_pt_cycle_laps.value
-                            << " size=" << size << " max_flow=" << st.max_flow << " center=(" << c_mm.x() << "," << c_mm.y() << ")"
+                            << " upper_laps=" << st.upper_laps << " size=" << size << " max_flow=" << st.max_flow << " center=(" << c_mm.x() << "," << c_mm.y() << ")"
                             << (out_of_reach ? " [behind the tile: beside out of reach at the top]" : behind ? " [behind the tile: beside did not fit]" : "")
                             << " palette=" << palette.size()
                             << " pure-E0 tools=" << tower->pure_light_tools().size();
@@ -326,6 +327,91 @@ double Tower::tower_speed(double outer_wall_speed, double mm3_per_mm) const
     if (m_settings.max_flow > 0.f && mm3_per_mm > 0.)
         speed = std::min(speed, double(m_settings.max_flow) / mm3_per_mm);
     return speed;
+}
+
+// 手工檔 mkb2.py 的權重（.52 實印兩塊驗過 2～4 色）。1 色＝整層只有一個混色、兩支料它自己就洗得到，兩圈都給它。
+const std::vector<double>& two_lap_shares(size_t colours)
+{
+    static const std::vector<double> none;
+    static const std::vector<double> shares[] = { {1.}, {.5, .5}, {.4, .35, .25}, {.35, .3, .2, .15} };
+    return colours >= 1 && colours <= 4 ? shares[colours - 1] : none;
+}
+
+bool Tower::two_laps_enabled() const
+{
+    // 色數上限＝權重表驗過的範圍；再多色照舊用原本的圈數，不猜權重。
+    // 口徑在這裡再查一次：工作室只在 0.4 寫這個鍵，但使用者可以拿同一份 3MF 改選 0.6／1.0 重切。
+    return m_settings.upper_laps == 2 && std::abs(m_nozzle - 0.4f) < 0.05f && split_active() && !two_lap_shares(m_palette.size()).empty() && m_settings.total_laps() >= 2;
+}
+
+bool Tower::two_laps_at(double print_z) const { return two_laps_enabled() && print_z > kBaseTopZ; }
+
+double Tower::two_lap_speed(double outer_wall_speed, double mm3_per_mm, double print_z) const
+{
+    if (print_z <= kSlowTopZ || m_settings.max_flow <= 0.f || mm3_per_mm <= 0.)
+        return tower_speed(outer_wall_speed, mm3_per_mm);
+    return double(m_settings.max_flow) / mm3_per_mm;
+}
+
+bool Tower::is_dark_tool(int tool) const
+{
+    // m_split_roles 由淺到深；後半＝深色（奇數色時中間那色算淺，同手工檔）
+    const size_t n = m_split_roles.size();
+    for (size_t i = (n + 1) / 2; i < n; ++i)
+        if (m_split_roles[i].first == tool)
+            return true;
+    return false;
+}
+
+// 閉合圈上從 u0 走到 u1（單位＝圈，u1 可以超過 1 代表繞回來）的折線，含中間經過的頂點
+static void append_arc(Polyline& out, const Polyline& ring, double u0, double u1)
+{
+    std::vector<double> at { 0. };
+    for (size_t i = 1; i < ring.points.size(); ++i)
+        at.push_back(at.back() + (ring.points[i] - ring.points[i - 1]).cast<double>().norm());
+    const double len = at.back();
+    if (ring.points.size() < 2 || len <= 0.)
+        return;
+    auto point_at = [&](double s) {
+        s -= std::floor(s / len) * len;
+        const size_t hi = std::min<size_t>(std::max<size_t>(std::upper_bound(at.begin(), at.end(), s) - at.begin(), 1), at.size() - 1);
+        const double seg = at[hi] - at[hi - 1];
+        const double t   = seg > 0. ? (s - at[hi - 1]) / seg : 0.;
+        const Vec2d  p   = ring.points[hi - 1].cast<double>() + t * (ring.points[hi] - ring.points[hi - 1]).cast<double>();
+        return Point(coord_t(std::lround(p.x())), coord_t(std::lround(p.y())));
+    };
+    const double a = u0 * len, b = u1 * len, skip = scale_(0.02);   // 離端點 0.02 mm 以內的頂點不要，免得多出碎段
+    out.points.push_back(point_at(a));
+    for (int turn = (int) std::floor(u0); turn <= (int) std::ceil(u1); ++turn)
+        for (size_t i = 0; i + 1 < at.size(); ++i) {
+            const double s = at[i] + turn * len;
+            if (s > a + skip && s < b - skip)
+                out.points.push_back(ring.points[i]);
+        }
+    out.points.push_back(point_at(b));
+}
+
+std::vector<TwoLapVisit> Tower::two_lap_visits(const LayerGeometry& g, const std::vector<unsigned int>& tools, int layer_index) const
+{
+    std::vector<TwoLapVisit> out;
+    const std::vector<double>& w = two_lap_shares(tools.size());
+    if (w.empty() || g.loops.size() < 2)
+        return out;
+    const Polyline& inner = g.loops[g.loops.size() - 2];
+    const Polyline& outer = g.loops.back();
+    double u = layer_index * kStartTurn;
+    u -= std::floor(u);
+    for (size_t i = 0; i < tools.size(); ++i) {
+        TwoLapVisit v;
+        v.tool = tools[i];
+        append_arc(v.path, inner, u, u + w[i]);
+        // 外圈從內圈的終點接著走，長度＝下一個顏色在內圈的份 ⇒ 各色在外圈也剛好首尾相接鋪滿一圈
+        append_arc(v.path, outer, u + w[i], u + w[i] + w[(i + 1) % w.size()]);
+        v.path.remove_duplicate_points();
+        out.push_back(std::move(v));
+        u += w[i];
+    }
+    return out;
 }
 
 Tower::Tower(Settings s, std::map<int, std::string> palette, float nozzle, Point center, float size, bool behind)

@@ -1308,6 +1308,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "fuzzy_skin_scale"
             || opt_key == "fuzzy_skin_octaves"
             || opt_key == "fuzzy_skin_persistence"
+            || opt_key == "ping_pt_fuzzy_surface_only"   // PING 照片磚：絨毛只加外表面（R12-15）
             || opt_key == "detect_overhang_wall"
             || opt_key == "overhang_reverse"
             || opt_key == "overhang_reverse_internal_only"
@@ -1374,6 +1375,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "bed_mesh_max"
             || opt_key == "adaptive_bed_mesh_margin"
             || opt_key == "bed_mesh_probe_distance"
+            || opt_key == "ping_pt_cycle_upper_laps"    // PING 循環塔底以上的圈數：只影響塔的路徑（R12-13）
             || opt_key == "ping_pt_cycle_max_flow") {   // PING 循環塔流量上限：只影響塔的 F 值（#39）
             invalidated |= m_print->invalidate_step(psGCodeExport);
         } else if (

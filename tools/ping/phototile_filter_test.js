@@ -355,13 +355,28 @@ console.log('— 5. 引擎 filterLabels：逐格＝參考鏈（②③⑤ 都要�
     const t = V(H(sm.labels));
     const op = M.openLabelsMinWidth(t, w, h, mc, mv);
     const base = op.degenerate ? t : op.labels;
-    return { fin: snapRef(base, w, h, mv, mc, mode, D, K), degenerate: op.degenerate, mc, mv };
+    const snapped = snapRef(base, w, h, mv, mc, mode, D, K);
+    // 雙料最後再清貼左右邊緣的碎塊（§12 R12-17）；四料不做
+    return { fin: P.mode === 'quad' ? snapped : edgeRef(snapped, w, h, sx, sz, 3.5, 12), snapped, degenerate: op.degenerate, mc, mv };
   }
   const qLab = E.filterLabels(raw, img, Pq, K, 'mode', pal);
   const qIdx = E.filterLabels(raw, img, Pq, K, 'mode');
   const dIdx = E.filterLabels(raw, img, Pd, K, 'median', pal);
   const cLab = chain(Pq, 'mode', 'lab'), cIdx = chain(Pq, 'mode', 'index'), cMed = chain(Pd, 'median', 'index');
   ok(!cLab.degenerate, '合成圖的開運算沒有退化（⑤ 真的有跑）');
+  ok(!same(cMed.fin, cMed.snapped) && dIdx.stats.edgeMergedBlobs > 0, `合成圖真的有貼邊碎塊（雙料併 ${dIdx.stats.edgeMergedBlobs} 塊）`);
+  ok(qLab.stats.edgeMergedBlobs === 0, '四料不清邊');
+  // 整張白底只有左邊一小塊黑：清掉就變單色磚、切片端建不了塔 ⇒ 這種圖不清
+  {
+    const lone = new Uint8Array(200 * 200);
+    for (let y = 60; y < 110; y++) for (let x = 0; x < 20; x++) lone[y * 200 + x] = 1;
+    const P1 = { width: 20, height: 20, noiseMm: 0.5, nozzle: 0.4, mode: 'dual' };
+    const r = E.filterLabels(lone, { w: 200, h: 200 }, P1, 2, 'median');
+    ok(new Set(r.labels).size === 2 && r.stats.edgeMergedBlobs === 0, '只剩貼邊那塊是另一色時不清（清了就沒有第二色）');
+    for (let y = 120; y < 160; y++) for (let x = 80; x < 140; x++) lone[y * 200 + x] = 1;
+    const r2 = E.filterLabels(lone, { w: 200, h: 200 }, P1, 2, 'median');
+    ok(new Set(r2.labels).size === 2 && r2.stats.edgeMergedBlobs === 1, '中間還有同色時，貼邊那塊照清');
+  }
   ok(same(qLab.labels, cLab.fin), `四料帶調色盤＝色差判準的參考鏈逐格相同（差 ${diffCount(qLab.labels, cLab.fin)} 格）`);
   ok(qLab.stats.toneMetric === 'lab' && qLab.stats.widthToneFlips > 0 && qLab.stats.heightToneFlips > 0,
     `四料帶調色盤 toneMetric＝${qLab.stats.toneMetric}、widthToneFlips＝${qLab.stats.widthToneFlips}、heightToneFlips＝${qLab.stats.heightToneFlips}`);
@@ -392,6 +407,91 @@ console.log('— 5. 引擎 filterLabels：逐格＝參考鏈（②③⑤ 都要�
                 'openedAwayPixels', 'openDegenerate', 'refixChangedPixels', 'layerBands', 'minWidthViolations', 'minHeightViolations',
                 'thresholdMm', 'strategy'];
   ok(keys.every(k => k in t1), '統計欄位齊（頁面狀態文字與 3MF 內嵌統計照讀）：缺 ' + J(keys.filter(k => !(k in t1))));
+}
+
+/* ---------- 5c. 貼左右邊緣的細碎色塊（規格 §12 R12-17，Eric 2027-01-02；離線參考正本 edge.py）---------- */
+console.log('— 5c. 清掉貼左右邊緣的細碎色塊');
+/* 參考實作：整張標連通塊再判（產品是從邊緣往內長、遇到大塊提早停），兩邊寫法不同、結果要逐格相同 */
+function edgeRef(L, w, h, sx, sz, depth, height) {
+  const id = new Int32Array(w * h).fill(-1), comps = [];
+  for (let s = 0; s < w * h; s++) {
+    if (id[s] >= 0) continue;
+    const k = comps.length, st = [s], c = { cells: [], x1: w, x2: 0, y1: h, y2: 0 };
+    id[s] = k;
+    while (st.length) {
+      const p = st.pop(), x = p % w, y = Math.floor(p / w);
+      c.cells.push(p); c.x1 = Math.min(c.x1, x); c.x2 = Math.max(c.x2, x); c.y1 = Math.min(c.y1, y); c.y2 = Math.max(c.y2, y);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const X = x + dx, Y = y + dy;
+        if (X >= 0 && X < w && Y >= 0 && Y < h && id[Y * w + X] < 0 && L[Y * w + X] === L[p]) { id[Y * w + X] = k; st.push(Y * w + X); }
+      }
+    }
+    c.kill = (c.x1 === 0 || c.x2 === w - 1) && (c.x2 - c.x1 + 1) * sx <= depth + 1e-6 && (c.y2 - c.y1 + 1) * sz < height - 1e-6;
+    comps.push(c);
+  }
+  const out = Uint8Array.from(L);
+  for (let left = comps.filter(c => c.kill); left.length;) {
+    const jobs = left.map(c => {
+      const len = {};
+      for (const p of c.cells) for (const [dx, dy, l] of [[1, 0, sz], [-1, 0, sz], [0, 1, sx], [0, -1, sx]]) {
+        const X = p % w + dx, Y = Math.floor(p / w) + dy;
+        if (X < 0 || X >= w || Y < 0 || Y >= h) continue;
+        const q = Y * w + X;
+        if (comps[id[q]].kill) continue;
+        len[out[q]] = (len[out[q]] || 0) + l;
+      }
+      const best = Object.keys(len).map(Number).sort((a, b) => Math.abs(len[b] - len[a]) > 1e-6 ? len[b] - len[a] : a - b)[0];
+      return { c, best };
+    });
+    const done = jobs.filter(j => j.best !== undefined);
+    if (!done.length) break;
+    for (const { c, best } of done) for (const p of c.cells) out[p] = best;
+    for (const { c } of done) c.kill = false;
+    left = left.filter(c => c.kill);
+  }
+  return out;
+}
+{
+  ok(typeof M.mergeEdgeSpecks === 'function', 'mesh_union 有 mergeEdgeSpecks');
+  // 人像實例的形狀：黑髮（1）貼著白底（0），髮尾旁有一塊中灰（2）貼左邊緣，深 2.1 mm、高 5 mm
+  const w = 200, h = 300, sx = 0.1, sz = 0.1, base = new Uint8Array(w * h);
+  const rect = (L, x0, y0, x1, y1, v) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) L[y * w + x] = v; };
+  rect(base, 0, 100, 60, 300, 1);
+  const withGrey = Uint8Array.from(base); rect(withGrey, 0, 110, 21, 160, 2);
+  const r = M.mergeEdgeSpecks(withGrey, w, h, sx, sz, 3.5, 12);
+  ok(same(r.labels, base) && r.mergedBlobs === 1 && r.changedPixels === 21 * 50, `髮尾旁的中灰塊併成黑髮（${r.mergedBlobs} 塊、${r.changedPixels} 格）`);
+  const right = Uint8Array.from(base); rect(right, 180, 20, 200, 60, 2);
+  ok(M.mergeEdgeSpecks(right, w, h, sx, sz, 3.5, 12).labels.every((v, i) => v === base[i]), '右邊緣同樣清');
+  // 邊界值：深 3.5 清、3.6 不清；高 11.9 清、12.0 不清；沒貼邊不清
+  const keep = (x0, y0, x1, y1) => { const L = Uint8Array.from(base); rect(L, x0, y0, x1, y1, 2); return same(M.mergeEdgeSpecks(L, w, h, sx, sz, 3.5, 12).labels, L); };
+  ok(!keep(0, 110, 35, 160) && keep(0, 110, 36, 160), '深 3.5 mm 清、3.6 mm 留');
+  ok(!keep(0, 110, 20, 229) && keep(0, 110, 20, 230), '高 11.9 mm 清、12.0 mm 留');
+  ok(keep(1, 110, 21, 160), '沒有貼到邊緣的不動');
+  // 隨機圖：＝參考實作；而且不會把原本合格的圖弄出左右、上下違規
+  const rnd = mulberry32(20270102);
+  let diff = 0, bad = 0, merged = 0;
+  for (let t = 0; t < 60; t++) {
+    const W = 60 + Math.floor(rnd() * 60), H = 80 + Math.floor(rnd() * 120), bw = 8, bh = 4, L = new Uint8Array(W * H);
+    const cols = Math.ceil(W / bw), rows = Math.ceil(H / bh), cell = Array.from({ length: cols * rows }, () => Math.floor(rnd() * (2 + t % 3)));
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) L[y * W + x] = cell[Math.floor(y / bh) * cols + Math.floor(x / bw)];
+    const a = M.mergeEdgeSpecks(L, W, H, 0.1, 0.1, 2.5, 5), b = edgeRef(L, W, H, 0.1, 0.1, 2.5, 5);
+    merged += a.mergedBlobs;
+    if (!same(a.labels, b)) diff++;
+    if (M.countMinWidthViolations(a.labels, W, H, bw) > M.countMinWidthViolations(L, W, H, bw) ||
+        M.countMinHeightViolations(a.labels, W, H, bh) > M.countMinHeightViolations(L, W, H, bh)) bad++;
+  }
+  ok(diff === 0 && merged > 200, `隨機圖＝參考實作逐格相同（不同的圖 ${diff}／60，共併 ${merged} 塊）`);
+  ok(bad === 0, `清完不會多出左右、上下違規（${bad}／60）`);
+}
+
+/* ---------- 5d. 兩圈洗料塔寫進 3MF 的鍵（規格 §12 R12-13）---------- */
+console.log('— 5d. 兩圈塔只在雙料 0.4 口徑 2～4 色開');
+{
+  const P = E.cyclePlanFor;
+  ok([2, 3, 4].every(n => J(P('dual', 0.4, n)) === J({ base: 6, upper: 2 })), '雙料 0.4、2～4 色＝打底 6 圈＋往上 2 圈');
+  ok(P('dual', 0.4, 5).upper === 0 && P('dual', 0.4, 5).base === 7 && P('dual', 0.4, 1).upper === 0, '五色以上照舊（色數＋2）');
+  ok([0.6, 1.0].every(z => P('dual', z, 4).upper === 0 && P('dual', z, 4).base === 6 && P('dual', z, 2).base === 4), '0.6／1.0 口徑照舊');
+  ok(P('quad', 0.4, 3).upper === 0, '四料照舊');
 }
 
 /* ---------- 5b. 甲的取捨：一層高的橫向細節（T070 擋掉、甲留下）---------- */

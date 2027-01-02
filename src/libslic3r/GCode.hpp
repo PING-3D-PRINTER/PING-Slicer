@@ -600,6 +600,18 @@ private:
     // 每色進塔（2026-09-14 Q1，牌 c-0914-PTI-01）：本層第 2 個以後的顏色，set_extruder 之後、印模型段之前進塔洗自己的圈；不適用＝空字串
     std::string ping_cycle_tower_visit(const Print& print, const std::vector<LayerToPrint>& layers, const LayerTools& layer_tools, unsigned int extruder_id, coordf_t print_z);
     std::string ping_cycle_split_rings(const PingCycle::LayerGeometry& g, float layer_height, double speed, unsigned int tool, const std::vector<int>& rings);
+    // 兩圈塔（規格 §12 R12-13）：一個顏色的一趟（內圈一段接外圈一段）；換成純白前把深料退回、換回有深料的比例前推回來
+    std::vector<PingCycle::TwoLapVisit> ping_cycle_two_lap_plan(const PingCycle::LayerGeometry& g, const PingCycle::SplitPlan& plan) const;
+    std::string ping_cycle_two_lap_visit(const PingCycle::LayerGeometry& g, float layer_height, double speed, const PingCycle::TwoLapVisit& visit);
+    std::string ping_cycle_wash_swap(const std::string& recipe_cmd);
+    bool        m_ping_dark_pulled = false;      // 深料現在是不是退回 2 mm 的狀態；只有真的送出退推才翻
+    // 印純白前的長空走若會跨過前一層的深色，改從磚外側繞（規格 §12 R12-14）。有改回 true
+    bool        ping_cycle_detour(Polyline& travel, ExtrusionRole role);
+    struct PingDetourLayer {
+        const Layer*                             layer = nullptr;
+        BoundingBox                              tile;      // 這一層磚的外框（物件座標）
+        std::vector<std::pair<coord_t, coord_t>> dark_x;    // 前一層深色零件佔的 X 區間
+    } m_ping_detour_layer;
     // 層首那趟塔用的座標原點；同層後面每一趟都用它，塔座標才不會跟著模型段的原點移位
     Vec2d                                 m_ping_cycle_origin = Vec2d::Zero();
 

@@ -1409,6 +1409,20 @@ PT_INITIAL_LAYER_SPEED = "30"
 #   ⚠ 不要再加寬：磚緣到洗料塔底邊只有 15 mm（工作室 gapMm），還要放得下間距 2 的 Skirt；10 是實切確認不碰塔的值。
 PT_BRIM_WIDTH = "10"
 
+# 🆕 FD300 同進照片磚 0.4：加速度 8000、磚內牆與實心填充補到 12 mm³/s（Eric 2027-01-02「照建議，排進去」；
+#   照片磚規格 §12 R12-14，牌 c-0102-PT2L-01）。**只限這一台這個口徑**——.52 實印兩塊驗過的就是這一組。
+#   這是鈑金框 FD300 加速度上限 3000（2026-11-09，c-1109-FDA-01）的唯一例外：那條擋的是一般件，
+#   照片磚配兩圈洗料塔時 Eric 核准 8000；塔底 2 mm 以內由引擎夾到 5000（PingCycle::kBaseMaxAccel）。
+#   內牆／實心 170 × 0.4 × 0.2 ＝ 13.6 > 線材上限 12 mm³/s ⇒ 引擎自己夾在 12，等於「跑到流量上限」。
+#   首層 500、頂面 800 不動。FD300 Pro／其他機型沒有印過 ⇒ 不要順手擴，要擴先問。
+PT_FAST_MACHINE = "FD300 同進照片磚 0.4 nozzle"
+PT_FAST_ACCEL = "8000"
+PT_FAST_PROC = "0.2mm @FD300 同進照片磚 (0.4)"
+PT_FAST_PROC_KEYS = {"default_acceleration": PT_FAST_ACCEL, "outer_wall_acceleration": PT_FAST_ACCEL,
+                     "inner_wall_acceleration": PT_FAST_ACCEL, "travel_acceleration": PT_FAST_ACCEL,
+                     "inner_wall_speed": "170", "internal_solid_infill_speed": "170",
+                     "bridge_acceleration": "750"}   # 原本＝外牆 1500 的 50%；外牆提到 8000 會跟著變 4000 ⇒ 釘回印過的 750
+
 PT_FUZZY = {"fuzzy_skin": "external", "fuzzy_skin_thickness": "0.3",
             "fuzzy_skin_point_distance": "0.8", "fuzzy_skin_first_layer": "0"}
 
@@ -2219,6 +2233,8 @@ def emit_phototile(mm_list, mac_list, proc_list, gm, gp):
         #   top/bottom_shell_layers 0→4（厚度鍵 0.8 不動，Orca 取層數與厚度較大者）。0% 填充 ⇒ 頂 4 層是內部橋接＋實心，中間照舊只有牆。
         d["top_shell_layers"] = "4"
         d["bottom_shell_layers"] = "4"
+        if name == PT_FAST_PROC:
+            d.update(PT_FAST_PROC_KEYS)   # 2027-01-02 兩圈塔＋加速度 8000（規則見 PT_FAST_MACHINE 註解）
         d["brim_width"] = PT_BRIM_WIDTH   # 5→10（Eric 2026-12-29，牌 c-1229-T135-01）
         # 檔名：照片磚自成一模式（Eric 2026-07-26 裁）⇒ `照片磚_機型(口徑)_檔名_時間_重量`。
         # ⚠ 照片磚製程從範本檔複製、**不走 filename_tpl()**，範本裡連主體都還是 0610 舊佔位符
@@ -3821,6 +3837,8 @@ def main(src_base):
         #   FP300 雖同 156 骨架，這次 Eric 只裁 FD300 ⇒ **不要順手擴到 FP300**，要擴先問。
         if re.match(r"FD300( |$)", mname) and not mname.startswith("FD300 Pro"):
             A = "3000"
+        if mname == PT_FAST_MACHINE:      # 唯一例外（2027-01-02，見 PT_FAST_MACHINE 註解）
+            A = PT_FAST_ACCEL
         want = {"machine_max_speed_x": [V, V], "machine_max_speed_y": [V, V],
                 "machine_max_acceleration_x": [A, A], "machine_max_acceleration_y": [A, A],
                 "machine_max_acceleration_extruding": [A, A], "machine_max_acceleration_travel": [A, A],

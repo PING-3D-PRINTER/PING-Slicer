@@ -173,6 +173,118 @@ void fuzzy_extrusion_line(Arachne::ExtrusionJunctions& ext_lines, coordf_t slice
         ext_lines = std::move(out);
 }
 
+// ── PING 照片磚：絨毛只加在物件外表面（規格 §12 R12-15，Eric 2027-01-02）────────────────────────────────
+// 每個顏色是獨立零件，兩色交界的牆對零件來說也是外牆 ⇒ 原本連交界都抖，邊緣就毛。
+// 做法：拿整層合起來的輪廓做一條窄帶，只有落在帶子裡的外牆段才抖；段的兩端與尖角留在原位，交界才會準。
+static const coord_t kSurfaceTol   = scaled<coord_t>(0.03);   // 外牆中心線離輪廓半條線寬，再放這麼多容許切片誤差
+static const double  kCornerMargin = scaled<double>(0.1);     // 離段的兩端這麼近就不放抖動點
+
+ExPolygons surface_band(const ExPolygons& region, const ExPolygons& surface, coord_t ext_perimeter_width)
+{
+    return diff_ex(region, offset_ex(surface, -float(ext_perimeter_width / 2 + kSurfaceTol)));
+}
+
+// 交界牆剛離開角落時有一小截（約 kSurfaceTol）還在帶子裡，不能算表面。判準＝被帶子切出來的、而且很短。
+static Algorithm::SplittedLine split_by_surface(Algorithm::SplittedLine line)
+{
+    for (size_t i = 0; i + 1 < line.size(); ++i)
+        if (line[i].clipped && (!line[i].is_src() || !line[i + 1].is_src()) &&
+            (line[i + 1].p - line[i].p).cast<double>().norm() < 4. * double(kSurfaceTol))
+            line[i].clipped = false;
+    return line;
+}
+
+// 走一遍：每個原始點都留在原位；表面段（在尖角處分開）交給 fuzz(頭, 尾) 產生中間點
+template<class Keep, class Fuzz>
+static void walk_surface_runs(const Algorithm::SplittedLine& line, Keep&& keep, Fuzz&& fuzz)
+{
+    auto is_corner = [&line](size_t i) {
+        const Vec2d a = (line[i].p - line[i - 1].p).cast<double>(), b = (line[i + 1].p - line[i].p).cast<double>();
+        return a.dot(b) < 0.87 * a.norm() * b.norm();   // 轉超過 30 度
+    };
+    for (size_t i = 0; i < line.size();) {
+        keep(line[i]);
+        if (!line[i].clipped || i + 1 >= line.size()) {
+            ++i;
+            continue;
+        }
+        size_t e = i + 1;
+        while (e + 1 < line.size() && line[e].clipped && !is_corner(e))
+            ++e;
+        fuzz(i, e);
+        i = e;
+    }
+}
+
+static Polygon fuzzy_surface_only(const Polygon& polygon, const ExPolygons& band, coordf_t slice_z, const FuzzySkinConfig& cfg)
+{
+    Algorithm::SplittedLine line = Algorithm::split_line(polygon, band, true);
+    if (line.empty())
+        return polygon;                                   // 整圈都不在表面
+    line.emplace_back(line.front().p, false, line.front().src_idx);   // split_line 對閉合圈不含收尾點，補回來才看得到最後一條邊
+    line = split_by_surface(std::move(line));
+
+    const std::unique_ptr<noise::module::Module> noise = get_noise_module(cfg);
+    const double step_min = cfg.point_distance * 3. / 4., step_rand = cfg.point_distance / 2.;   // 同 fuzzy_polyline()
+    Polygon out;
+    walk_surface_runs(line, [&out](const Algorithm::SplitLineJunction& j) { out.points.push_back(j.p); },
+        [&](size_t first, size_t last) {
+            double total = 0.;
+            for (size_t i = first; i < last; ++i)
+                total += (line[i + 1].p - line[i].p).cast<double>().norm();
+            double at = kCornerMargin + random_value() * (step_min / 2.), done = 0.;   // at＝從段頭量起的距離
+            for (size_t i = first; i < last; ++i) {
+                const Vec2d  v   = (line[i + 1].p - line[i].p).cast<double>();
+                const double len = v.norm();
+                for (; at < done + len && at < total - kCornerMargin; at += step_min + random_value() * step_rand) {
+                    const Point  pa = line[i].p + (v * ((at - done) / len)).cast<coord_t>();
+                    const double r  = noise->GetValue(unscale_(pa.x()), unscale_(pa.y()), slice_z) * cfg.thickness;
+                    out.points.push_back(pa + (perp(v).normalized() * r).cast<coord_t>());
+                }
+                if (i + 1 < last)
+                    out.points.push_back(line[i + 1].p);   // 段裡面的原始點（不是尖角）也留著，曲面才不會走樣
+                done += len;
+            }
+        });
+    if (out.points.size() > 1 && out.points.front() == out.points.back())
+        out.points.pop_back();
+    return out;
+}
+
+static void fuzzy_surface_only(Arachne::ExtrusionLine& extrusion, const ExPolygons& band, coordf_t slice_z, const FuzzySkinConfig& cfg)
+{
+    Algorithm::SplittedLine line = Algorithm::split_line(extrusion, band, false);
+    if (line.empty())
+        return;
+    line = split_by_surface(std::move(line));
+    const Arachne::ExtrusionJunctions src = extrusion.junctions;
+    auto to_junction = [&src](const Algorithm::SplitLineJunction& j) {
+        Arachne::ExtrusionJunction res = src[j.get_src_index()];
+        res.p = j.p;
+        return res;
+    };
+    Arachne::ExtrusionJunctions out;
+    walk_surface_runs(line, [&](const Algorithm::SplitLineJunction& j) { out.push_back(to_junction(j)); },
+        [&](size_t first, size_t last) {
+            Arachne::ExtrusionJunctions run;
+            for (size_t i = first; i <= last; ++i)
+                run.push_back(to_junction(line[i]));
+            Points fixed;
+            for (const auto& j : run)
+                fixed.push_back(j.p);
+            fuzzy_extrusion_line(run, slice_z, cfg, false);
+            // 段太短時 fuzzy_extrusion_line 會拿原來的點湊滿三個；段頭段尾已經由 keep 放了，再放一次路徑會走回頭
+            const size_t before = out.size();
+            for (const auto& j : run)
+                if (std::find(fixed.begin(), fixed.end(), j.p) == fixed.end())
+                    out.push_back(j);
+            if (out.size() == before)                     // 段太短、一個絨毛點都放不下：中間的原始點照留，曲面才不會被拉直
+                for (size_t i = first + 1; i < last; ++i)
+                    out.push_back(to_junction(line[i]));
+        });
+    extrusion.junctions = std::move(out);
+}
+
 void group_region_by_fuzzify(PerimeterGenerator& g)
 {
     g.regions_by_fuzzify.clear();
@@ -204,7 +316,8 @@ void group_region_by_fuzzify(PerimeterGenerator& g)
         }
     }
 
-    if (regions.size() == 1) { // optimization
+    const bool surface_only = g.ping_fuzzy_surface != nullptr && g.has_fuzzy_skin;
+    if (regions.size() == 1 && !surface_only) { // optimization
         g.regions_by_fuzzify[regions.begin()->first] = {};
         return;
     }
@@ -212,6 +325,10 @@ void group_region_by_fuzzify(PerimeterGenerator& g)
     for (auto& it : regions) {
         g.regions_by_fuzzify[it.first] = offset_ex(it.second, ClipperSafetyOffset);
     }
+
+    if (surface_only)   // PING 照片磚：見上面 fuzzy_surface_only() 的說明
+        for (auto& it : g.regions_by_fuzzify)
+            it.second = surface_band(it.second, *g.ping_fuzzy_surface, g.ext_perimeter_flow.scaled_width());
 }
 
 bool should_fuzzify(const FuzzySkinConfig& config, const int layer_id, const size_t loop_idx, const bool is_contour)
@@ -238,6 +355,13 @@ Polygon apply_fuzzy_skin(const Polygon& polygon, const PerimeterGenerator& perim
 
     const auto  slice_z = perimeter_generator.slice_z;
     const auto& regions = perimeter_generator.regions_by_fuzzify;
+    if (perimeter_generator.ping_fuzzy_surface != nullptr) {
+        fuzzified = polygon;
+        for (const auto& region : regions)
+            if (should_fuzzify(region.first, perimeter_generator.layer_id, loop_idx, is_contour))
+                fuzzified = fuzzy_surface_only(fuzzified, region.second, slice_z, region.first);
+        return fuzzified;
+    }
     if (regions.size() == 1) { // optimization
         const auto& config  = regions.begin()->first;
         const bool  fuzzify = should_fuzzify(config, perimeter_generator.layer_id, loop_idx, is_contour);
@@ -351,6 +475,12 @@ void apply_fuzzy_skin(Arachne::ExtrusionLine* extrusion, const PerimeterGenerato
 {
     const auto  slice_z = perimeter_generator.slice_z;
     const auto& regions = perimeter_generator.regions_by_fuzzify;
+    if (perimeter_generator.ping_fuzzy_surface != nullptr) {
+        for (const auto& region : regions)
+            if (should_fuzzify(region.first, perimeter_generator.layer_id, extrusion->inset_idx, is_contour))
+                fuzzy_surface_only(*extrusion, region.second, slice_z, region.first);
+        return;
+    }
     if (regions.size() == 1) { // optimization
         const auto& config  = regions.begin()->first;
         const bool  fuzzify = should_fuzzify(config, perimeter_generator.layer_id, extrusion->inset_idx, is_contour);

@@ -1064,6 +1064,8 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,  ping_pt_cycle_gap))    // 與模型外緣距離 mm
     ((ConfigOptionFloat,  ping_pt_cycle_brim))   // 首層外擴 brim mm
     ((ConfigOptionFloat,  ping_pt_cycle_max_flow)) // 塔流量上限 mm³/s，預設 11；0＝不設上限（跟外牆速度）。工作室不寫這個鍵
+    ((ConfigOptionInt,    ping_pt_cycle_upper_laps)) // 塔底 2 mm 以上只印幾圈（2＝兩圈各色分段；0＝照舊全高同圈數）。規格 §12 R12-13
+    ((ConfigOptionBool,   ping_pt_fuzzy_surface_only)) // 絨毛只加在物件外表面，零件與零件的交界不加（照片磚顏色交界）。規格 §12 R12-15
 )
 
 // This object is mapped to Perl as Slic3r::Config::PrintRegion.

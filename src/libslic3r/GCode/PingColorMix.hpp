@@ -144,6 +144,12 @@ struct DeferSetRetractionStats {
 // （0909 `#353` 丙時本支叫 `defer_set_retraction`；0910 判準擴到混色指令後改今名，舊名只出現在歷史紀錄裡。）
 int defer_in_retract_state(const std::string& gcode, std::string& out, DeferSetRetractionStats* stats = nullptr);
 
+// PING 照片磚兩圈塔（規格 §12 R12-13）：G11 回填後還沒擠料就換成別的比例時，中間補一行 `G4 P30`。
+// 原因＝機台韌體把回填的料算到「最新讀到的比例」頭上（Klipper #477，修正版還沒鋪到全部機台）⇒ 兩支料的前後位置會漂掉。
+// 只處理有兩圈塔標記的檔（kTwoLapMarker），其他檔原樣不動。可重複執行。回傳補了幾行。
+extern const char* const kTwoLapMarker;
+int flush_unretract_before_mix(const std::string& gcode, std::string& out);
+
 // —— 配方序列化（AppConfig 持久化用；純文字緊湊格式，非 JSON）——
 // 雙料 "linear;0:0.5,1:0.5"、四料 "smooth;0:0.25|0.25|0.25|0.25,..."（分號前=mode）
 std::string recipe_to_string(const Recipe& recipe);

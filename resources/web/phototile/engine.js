@@ -47,7 +47,9 @@ function lin2lab(r,g,b){
 const lum709 = (r,g,b) => 0.2126*r + 0.7152*g + 0.0722*b;
 
 /* ================= 版本（進 3MF metadata、ready 握手與 goldens 追溯） ================= */
-const ENGINE_VERSION = 'C1-20261003';   /* 1003（AIP 刀 1）：濾除改左右寬＋上下高兩條門檻、拿掉小色塊那步 ⇒ 每一張照片磚的標籤都會變。
+const ENGINE_VERSION = 'C1-20270102';   /* 0102（§12 R12-13／15／17）：雙料清掉貼左右邊緣的細碎色塊（標籤會變）、
+   0.4 口徑 2～4 色改兩圈洗料塔、絨毛只加在外表面（後兩項是 3MF 物件層的鍵，標籤不變）。
+   1003（AIP 刀 1）：濾除改左右寬＋上下高兩條門檻、拿掉小色塊那步 ⇒ 每一張照片磚的標籤都會變。
    1004（AIP 刀 1 只留甲）：只拿掉開發用切換 devVariant 與乙那條路，預設路徑（甲）逐格不變 ⇒ 版本不動。
    1004b（AIP 刀 2）：厚度上限 30→40；厚度 ≤30 的請求逐位不變（以前 30 以上被夾成 30、現在照給的值）⇒ 版本不動。
    1001（#50）：窄段改併進顏色最近的鄰段（雙料序號差、四料調色盤色差）⇒ 標籤會變；
@@ -61,6 +63,7 @@ const SIZE_MIN_MM  = 20, SIZE_MAX_MM = 800;   /* 2026-09-02 由 400 放寬到 80
    盤面直徑約 300／600／800。放寬只是不再由我們先擋——放不下時切片器自己會擋，而那是有聲的。
    ⚠ 磚越大越清楚是真的（雜訊濾除是固定 mm、格點上限 3200 不變），但零件數與時間也跟著長。 */
 const NOZZLES      = [0.4, 0.6, 1.0];
+const EDGE_SPECK_DEPTH_MM = 3.5, EDGE_SPECK_HEIGHT_MM = 12;   // 貼左右邊緣、深 ≤3.5 mm、高 <12 mm 的色塊併進鄰色（§12 R12-17）
 
 /* ================= 錯誤分類 ================= */
 const ERR = {
@@ -291,8 +294,13 @@ function filterLabels(labels, img, P, paletteSize, strategy, palette){
          改對齊層是挑甲時一起同意的。 */
   const base = opened.degenerate ? tall.labels : opened.labels;
   const refix = M.snapRowsToBands(base,w,h,minCellsV,minCells,tone);
-  const finalLabels = refix.labels;
-  // ⑥ 可印性自我檢查：左右、上下兩個方向都要 0
+  /* ⑥ 清掉貼左右邊緣的細碎色塊（§12 R12-17）。放在對齊層之後：它只會把整塊併進鄰色，不會再做出窄段。
+     四料不做：色數多、邊緣的小色塊就是照片細節，這個門檻沒有在四料磚上印過。 */
+  let edge = P.mode === 'quad' ? null : M.mergeEdgeSpecks(refix.labels,w,h,sx,sz,EDGE_SPECK_DEPTH_MM,EDGE_SPECK_HEIGHT_MM);
+  // 整張圖只剩貼邊那一小塊是另一色時不清：清完變成單色磚，就沒有第二色可以印、切片端也建不了塔
+  if (edge && edge.changedPixels && edge.labels.every(v => v === edge.labels[0])) edge = null;
+  const finalLabels = edge ? edge.labels : refix.labels;
+  // ⑦ 可印性自我檢查：左右、上下兩個方向都要 0
   const violations = M.countMinWidthViolations(finalLabels,w,h,minCells);
   const violationsV = M.countMinHeightViolations(finalLabels,w,h,minCellsV);
   let changedPixels=0;
@@ -306,6 +314,7 @@ function filterLabels(labels, img, P, paletteSize, strategy, palette){
     toneMetric: tone ? 'lab' : 'index', widthToneFlips: wide.toneFlips + (refix.toneFlips || 0), heightToneFlips: tall.toneFlips,
     openedAwayPixels:opened.openedAway, openDegenerate:opened.degenerate,
     refixChangedPixels: refix.changedPixels, layerBands: refix.bands || 0,
+    edgeMergedBlobs: edge ? edge.mergedBlobs : 0, edgeChangedPixels: edge ? edge.changedPixels : 0,
     minWidthViolations:violations, minHeightViolations:violationsV,
     thresholdMm:Number(P.noiseMm)||0, strategy:smooth.strategy};
   return { labels: finalLabels, stats };
@@ -1219,18 +1228,32 @@ function xmlEsc(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(
    🆕 R12-12（Eric 2026-12-30「加 1 圈」）：三色以上改成色數＋2，多的那圈給第二淺的顏色（C++ build_split_roles 分配）。 */
 function lapsForColours(n){ const k=Math.max(2, n|0); return k===2 ? 4 : k+2; }
 
+/* 🆕 §12 R12-13（Eric 2027-01-02 核准）：塔分兩段——貼床約 2 mm 打底用 base 圈，往上 upper 圈由各色分段接力。
+   upper＝0 表示整座塔都用 base 圈（原本的做法）。兩圈塔只在印過的組合開：雙料、0.4 口徑、實際 2～4 色；
+   其他口徑、五色以上、四料照舊。打底固定 6 圈（實印驗過；圈數太少塔會脫開）。
+   兩個呼叫端共用：本引擎寫 3MF、工作室圈數欄顯示。 */
+function cyclePlanFor(mode, nozzle, n){
+  if (mode !== 'quad' && nozzle === 0.4 && n >= 2 && n <= 4) return { base:6, upper:2 };
+  return { base:lapsForColours(n), upper:0 };
+}
+
 /* 🔴 laps 以「真的切出來的零件數」為準，不吃 UI 送來的字串（R12-8）。
    為什麼不能信 UI：工作室是在**預覽解析度**上算色數的，預覽少算一色就會寫出「圈數 < 色數＋1」，
    而 C++ 端 build_split_roles() 遇到圈數不夠分會讓 split_active()=false ⇒ **靜默**退回「層首一趯整塔」＝白塊回來。
    四料照 R12-3「不動」，維持吃 UI 的手動兩欄。 */
 function cycleObjectMeta(P, actualColours){
+  const plan = cyclePlanFor(P.mode, P.nozzle, actualColours);
   const laps = (P.mode!=='quad' && actualColours>=2)
-    ? `1,${lapsForColours(actualColours)-1}`        /* 雙料＝最內 1 圈深色、其餘全給最淺色（同 cycleDefaultLaps） */
+    ? `1,${plan.base-1}`        /* 雙料＝最內 1 圈深色、其餘全給最淺色（同 cycleDefaultLaps） */
     : P.cycle.laps;
   const rows = [['ping_pt_cycle','1'], ['ping_pt_cycle_mode',P.mode], ['ping_pt_cycle_laps',laps],
                 ['ping_pt_cycle_size',String(P.cycle.sizeMm)], ['ping_pt_cycle_gap',String(P.cycle.gapMm)], ['ping_pt_cycle_brim',String(P.cycle.brimMm)]];
+  if (plan.upper) rows.push(['ping_pt_cycle_upper_laps',String(plan.upper)]);   // 沒有這個鍵＝切片端照舊，舊 3MF 重切不變
   return rows.map(([k,v])=>`    <metadata key="${k}" value="${xmlEsc(v)}"/>`).join('\n') + '\n';
 }
+/* §12 R12-15（Eric 2027-01-02）：絨毛只加在磚的外表面，兩色交界不加 ⇒ 邊緣才平滑。所有照片磚都寫；
+   製程沒開絨毛時切片端不看這個鍵。 */
+const FUZZY_SURFACE_META = '    <metadata key="ping_pt_fuzzy_surface_only" value="1"/>\n';
 
 async function build3mfFrom(P, img, labels, palette, noiseStats, extras, hooks){
   if (!root.PhotoTileMesh) throw new EngineError(ERR.MESH_MODULE_MISSING, '連通網格模組未載入');
@@ -1357,7 +1380,7 @@ async function build3mfFrom(P, img, labels, palette, noiseStats, extras, hooks){
 <config>
   <object id="${MID}">
     <metadata key="name" value="${xmlEsc('照片磚')}"/>
-${P.cycle && P.cycle.enabled ? cycleObjectMeta(P, parts.length) : ''}${cfgParts.join('\n')}
+${P.cycle && P.cycle.enabled ? cycleObjectMeta(P, parts.length) : ''}${FUZZY_SURFACE_META}${cfgParts.join('\n')}
   </object>
 </config>`;
   const rels=`<?xml version="1.0" encoding="UTF-8"?>
@@ -1606,7 +1629,7 @@ async function generate(request, options){
 
 return { generate, cancel, suggestSlots, gridDims, sha256Hex, dualLadder, ERR,
          /* §12 R12-8：塔圈數的式子只有這一份，工作室的圈數欄也吃它 */
-         lapsForColours,
+         lapsForColours, cyclePlanFor,
          /* 0914 色彩校正（單一來源；頁面預覽與 3MF 生成共用） */
          calibParseTable, calibLookupLin, calibMatches, calibGenLadder, dualLadderCalibrated, toneStretch,
          buildCalibStrip, buildCalibStripParts, calibStripDefaultS, calibStripGeo,

@@ -227,6 +227,8 @@ std::string GCodeWriter::set_acceleration_internal(Acceleration type, unsigned i
         acceleration = m_max_acceleration;
     if (type == Acceleration::Travel && m_max_travel_acceleration > 0 && acceleration > m_max_travel_acceleration)
         acceleration = m_max_travel_acceleration;
+    if (m_ping_acceleration_cap > 0 && acceleration > m_ping_acceleration_cap)
+        acceleration = m_ping_acceleration_cap;
 
     // Are we setting travel acceleration for a flavour that supports separate travel and print acc?
     bool separate_travel = (type == Acceleration::Travel && supports_separate_travel_acceleration(this->config.gcode_flavor));
@@ -307,6 +309,8 @@ std::string GCodeWriter::set_accel_and_jerk(unsigned int acceleration, double je
     // Clamp the acceleration to the allowed maximum.
     if (m_max_acceleration > 0 && acceleration > m_max_acceleration)
         acceleration = m_max_acceleration;
+    if (m_ping_acceleration_cap > 0 && acceleration > m_ping_acceleration_cap)
+        acceleration = m_ping_acceleration_cap;
     
     bool is_empty = true;
     std::ostringstream gcode;
@@ -816,6 +820,22 @@ std::string GCodeWriter::_travel_to_z(double z, const std::string &comment)
     return w.string();
 }
 
+// PING（規格 §12 R12-16）：座標寫成一般小數。ostringstream 的預設格式在 |v| < 1e-4 時會寫成 `Y-4.0e-05`，
+// 而 Klipper 逐字母拆參數 ⇒ 讀成 Y-4.0 和 E-05＝擠出機倒退 5 mm（2026-12-31 .52 離線重播抓到，T136 以前都有）。
+// 只換掉會變成科學記號的值，其他值維持原本的 6 位有效數字 ⇒ 沒中這個錯的檔逐位不變。
+static std::string plain_coord(double v)
+{
+    std::ostringstream os;
+    os << v;
+    std::string s = os.str();
+    if (s.find_first_of("eE") == std::string::npos)
+        return s;
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%.3f", v);
+    s = buf;
+    return s == "-0.000" || s == "0.000" ? std::string("0") : s;
+}
+
 std::string GCodeWriter::_spiral_travel_to_z(double z, const Vec2d &ij_offset, const std::string &comment)
 {
     std::string output;
@@ -861,10 +881,10 @@ std::string GCodeWriter::_spiral_travel_to_z(double z, const Vec2d &ij_offset, c
             double y = cy + radius * std::sin(a);       // point on circle
             double zz = z_start + (z - z_start) * t;    // interpolated Z height
 
-            oss << "G1 X" << x << " Y" << y << " Z" << zz << "\n";
+            oss << "G1 X" << plain_coord(x) << " Y" << plain_coord(y) << " Z" << plain_coord(zz) << "\n";
         }
 
-        oss << "G1 X" << px << " Y" << py << " Z" << z << "\n";  // final point to ensure exactness
+        oss << "G1 X" << plain_coord(px) << " Y" << plain_coord(py) << " Z" << plain_coord(z) << "\n";  // final point to ensure exactness
         output = oss.str();
     } else { // Orca: if arc fitting is enabled emit a G2/G3 command for the spiral lift
         output = std::string("G17") + (full_gcode_comment ? " ; XY plane for arc\n" : "\n");

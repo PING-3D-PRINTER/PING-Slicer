@@ -49,6 +49,7 @@ struct Settings {
     float                  gap_mm  = 15.f;    // 塔與模型外緣距離
     float                  brim_mm = 8.f;     // 首層外擴 brim（用**最後一段**＝最淺那段的料，見 GCode.cpp）
     float                  max_flow = 11.f;   // 塔流量上限 mm³/s（ping_pt_cycle_max_flow；0＝不設上限）。見 Tower::tower_speed()
+    int                    upper_laps = 0;    // ping_pt_cycle_upper_laps：2＝塔底以上只印兩圈、各色分段洗（規格 §12 R12-13）；0＝照舊全高同圈數
     int                    stage_count() const { return (int) stages.size(); }
     int                    total_laps() const { int n = 0; for (const StageSpec& s : stages) n += s.laps; return n; }
 };
@@ -70,6 +71,22 @@ struct SplitPlan {
     int                                                    refill_tool = -1;
     std::vector<int>                                       refill_rings;
 };
+
+// ── 兩圈塔（規格 §12 R12-13；Eric 2027-01-02「照建議，排進去」，.52 實印兩塊驗過）────────────────────────
+// 塔底（kBaseTopZ 以下）照原本的圈數印成實心底座：圈數太少會從床上脫開。kSlowTopZ 以下塔還矮、照原本的塔速；再往上只受流量上限管。
+constexpr double kBaseTopZ      = 2.06;     // mm，列印高度；0.2 層高＝第 10 層（2.05）含以下
+constexpr double kSlowTopZ      = 5.06;
+constexpr double kBaseMaxAccel  = 5000.;    // 塔底那幾層整層的加速度上限 mm/s²（以上照製程）
+constexpr double kSecondLayerMaxSpeed = 60.; // 第 2 層塔速上限 mm/s
+constexpr double kStartTurn     = 0.381966; // 每層起點轉幾圈（黃金角），接縫與換色處才不會疊成一條
+
+// 一個顏色在兩圈塔上的路徑：先走內圈一段、不回抽接著走外圈一段
+struct TwoLapVisit {
+    unsigned int tool = 0;
+    Polyline     path;
+};
+// 各色在內圈的長度比例（合計 1）；外圈接著走「下一個顏色」的比例 ⇒ 每色實得＝自己＋下一色。1～4 色以外回空。
+const std::vector<double>& two_lap_shares(size_t colours);
 
 // 某個層高下的整塔幾何（圈的中心線，已含塔位置、scaled 座標）
 struct LayerGeometry {
@@ -135,6 +152,15 @@ public:
     //    切成純白那一瞬間單支料推不動、擠出機回彈；減半（11 mm³/s）就不回彈、外牆也較均勻偏白（ORCA SOP 無頭切片 §22-9）。
     //    用流量而不是 mm/s 定：塔線寬＝口徑，0.4 本來就低於 11 ⇒ 不變；1.0 壓到約 25～27 mm/s。首層照舊由 _extrude 換成首層速度。
     double                               tower_speed(double outer_wall_speed, double mm3_per_mm) const;
+    // 這一層是不是印兩圈塔（設定有開、雙料分色塔、色數在驗過的範圍內、而且已經高過塔底）
+    bool                                 two_laps_at(double print_z) const;
+    bool                                 two_laps_enabled() const;
+    // 兩圈塔這一層的塔速：kSlowTopZ 以下＝tower_speed()，以上只受流量上限管（沒設上限就還是 tower_speed()）
+    double                               two_lap_speed(double outer_wall_speed, double mm3_per_mm, double print_z) const;
+    // 兩圈塔這一層各色的路徑，順序同 tools（補洗色排第一）。圈＝geometry_for() 最外面那兩圈。色數不在 1～4 回空。
+    std::vector<TwoLapVisit>             two_lap_visits(const LayerGeometry& g, const std::vector<unsigned int>& tools, int layer_index) const;
+    // 這個工具是不是「深色」＝色階由淺到深排在後半（4 色的後兩色、3 色的最深色、2 色的最深色）
+    bool                                 is_dark_tool(int tool) const;
     // 離線報表用：塔外輪廓（scaled，已含位置）
     const Polygon&                       outline() const { return m_outline; }
 

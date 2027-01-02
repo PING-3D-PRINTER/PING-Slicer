@@ -111,7 +111,14 @@ bool defer_in_retract_state_file(const std::string& gcode_path)
 		PingMix::defer_in_retract_state(gcode, out, &st);
 		BOOST_LOG_TRIVIAL(info) << "PING defer in-retract cmds: SET_RETRACTION=" << st.deferred
 		                        << " M605x=" << st.deferred_mix << " dropped=" << st.dropped;
-		if (st.deferred == 0 && st.deferred_mix == 0 && st.dropped == 0)
+		// 照片磚兩圈塔（規格 §12 R12-13）：要在上面延後完、G11 與 M605x 的前後位置定了之後才補停頓
+		std::string flushed;
+		const int pauses = PingMix::flush_unretract_before_mix(out, flushed);
+		if (pauses > 0) {
+			out.swap(flushed);
+			BOOST_LOG_TRIVIAL(info) << "PING two-lap tower: pauses before ratio change=" << pauses;
+		}
+		if (st.deferred == 0 && st.deferred_mix == 0 && st.dropped == 0 && pauses == 0)
 			return true;                // 沒有一行需要動 ⇒ 不重寫檔（連時間戳都不動）
 		boost::nowide::ofstream ofs(gcode_path.c_str(), std::ios::binary | std::ios::trunc);
 		if (!ofs) { BOOST_LOG_TRIVIAL(error) << "PING defer in-retract cmds: cannot write " << gcode_path; return false; }

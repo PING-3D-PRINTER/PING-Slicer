@@ -11,6 +11,9 @@ void fuzzy_polyline(Points& poly, bool closed, coordf_t slice_z, const FuzzySkin
 
 void fuzzy_extrusion_line(Arachne::ExtrusionJunctions& ext_lines, coordf_t slice_z, const FuzzySkinConfig& cfg, bool closed = true);
 
+// PING 照片磚（規格 §12 R12-15）：region 裡離 surface 輪廓半條外牆以內的窄帶＝「物件外表面的外牆」會落在的地方
+ExPolygons surface_band(const ExPolygons& region, const ExPolygons& surface, coord_t ext_perimeter_width);
+
 void group_region_by_fuzzify(PerimeterGenerator& g);
 
 bool should_fuzzify(const FuzzySkinConfig& config, int layer_id, size_t loop_idx, bool is_contour);
